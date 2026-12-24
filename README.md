@@ -18,13 +18,16 @@ Python, NumPy, OpenCV, SciPy and Matplotlib.
 
 ## Development Progress
 
-- [x] Development environment setup
-- [ ] Synthetic runway generation
-- [ ] Runway detection
-- [ ] Camera geometry and pose estimation
+- [x] Camera intrinsic model
+- [x] World, body and camera coordinate frames
+- [x] Aircraft Euler angle transformations
+- [x] Camera extrinsic transformations
+- [x] Physical 3D-to-2D projection
+- [x] Physical runway homography
+- [x] Aircraft-pose-dependent camera rendering
+- [ ] Physical runway pose estimation
 - [ ] Aircraft dynamics simulation
-- [ ] Closed-loop guidance
-- [ ] Performance evaluation
+- [ ] Closed-loop landing guidance
 
 ## Disclaimer
 
