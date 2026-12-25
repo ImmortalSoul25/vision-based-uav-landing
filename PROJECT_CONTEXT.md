@@ -1,0 +1,297 @@
+# PROJECT_CONTEXT — Vision-Based Autonomous Landing System for Fixed-Wing UAVs
+
+**Handover checkpoint:** Module 11.3 implemented and locally evaluated. User review and Git publication are pending. December 2026.
+
+## 0. Instructions for the receiving ChatGPT conversation
+
+This is the continuation of an existing incremental engineering and learning project, not a new project. Read this document, inspect the local repository and Git status, and continue from Module 11.3. The repository is authoritative for current code, exact signatures, configuration and tests. Do not regenerate working modules or silently change conventions. This document records prior discussions, reported experiments and recovered source snapshots; it is not a flight-readiness certification.
+
+Status vocabulary: **Implemented** means code existed or was reported running; **tested** means a specific reported test or experiment exists; **planned** means not yet demonstrated; **unverified** means the handover lacks sufficient evidence. Exact historical titles/numbers for Modules 4–10 are not recoverable; their known functional work is inventoried below without inventing a mapping. The local chat should inspect Git history to recover it if useful. Current branch, commit, uncommitted changes and latest full-suite result are unknown.
+
+## 1. Objectives and scope
+
+Build a reusable Python vision-based approach and eventual landing system for fixed-wing RC UAVs, initially in a lightweight custom simulator and ultimately validated on real aircraft. This is both a learning/portfolio project and an intended engineering research system. Krrish is a CS student at BITS Pilani Goa involved in RC aircraft/aerodynamics work. The goal is to understand and implement the algorithms, not merely assemble opaque libraries.
+
+The eventual concept is GPS/autopilot navigation to an appropriate approach region, followed by vision-assisted navigation relative to the landing surface, with the autopilot retaining low-level stabilization. Exact transition logic, interfaces, authority, abort policy and real flight feasibility remain open. Current work stops at simulated approach to the runway threshold, not flare, touchdown or ground roll. Do not claim autonomous landing has been achieved.
+
+The software must be reusable across RC aircraft: separate aircraft parameters, camera calibration/mount, landing-site geometry and simulation settings from core algorithms. Initial perception is classical computer vision, not a trained ML model. Real images and actual recorded landing videos are essential validation, not optional decoration. A prerecorded video cannot demonstrate closed-loop control or show what would have happened under different commands.
+
+## 2. Target hardware and constraints
+
+| Item | Known specification/status |
+|---|---|
+| Aircraft | SkyHauler, fixed-wing RC aircraft, not yet built at time of discussion |
+| Wingspan | 2.4 m |
+| Estimated all-up weight | 6–7 kg; not measured |
+| Autopilot | Pixhawk 2.4.8 running ArduPilot Plane |
+| Sensors | GPS, airspeed sensor, telemetry; exact models/rates/accuracy unknown |
+| Companion computer | Raspberry Pi; model undecided |
+| Camera | Pi-compatible camera; model, lens, shutter, resolution, mount and calibration undecided |
+| Intended surfaces discussed | Athletic track or tarred campus roads; these are candidate visual surface types, not approved flight sites |
+
+Pi 5 4 GB was suggested as a candidate, and Camera Module 3 or a global-shutter camera as candidates, not selected purchases. Benchmark actual pipeline on target hardware before choosing. Verify Pixhawk firmware compatibility, telemetry bandwidth, timing, power, mounting, vibration and camera field of view. Do not assume ArduPilot Copter LANDING_TARGET behavior applies to Plane. Investigate supported Plane interfaces in SITL before any hardware command integration. No actual flight controller integration demonstrated.
+
+Measured stall speed, safe approach speed, glide performance, control limits, propulsion, CG, aerodynamic parameters and wind envelope are unknown. Do not use the simulated 15 m/s speed, gains, limits or 1 s estimator timeout as physical flight settings. Use explicit unknown/null values for unmeasured hardware configuration.
+
+## 3. Development environment and workflow
+
+- Windows, VS Code, PowerShell, Miniconda environment `uav-landing`, Python 3.11 (reported test environment 3.11.18, pytest 9.2.0).
+- Repository previously at `C:\Krrish\BITS\projects\vision-based-uav-landing`; local location may differ. Git/GitHub version control. NumPy, OpenCV, SciPy, Matplotlib, pytest.
+- Run commands from repository root, generally `python -m package.module`; use `python -m pytest -v` for tests. Inspect existing README/dependency files rather than assuming exact package versions.
+- Develop one small module/submodule at a time. Explain purpose, underlying theory/math, algorithm choice, sign/unit conventions, integration, code and expected output. User wants to understand what each formula and code section does, not just copy code.
+- Provide exact filenames, complete code when needed, commands, tests, expected plots and failure cases. User runs locally and shares actual terminal output/plots; analyze those before moving on. In the new local chat, inspect/run available files directly when permitted.
+- Preserve existing interfaces, test behavior and separation of concerns. Do not invent APIs. Verify actual code before editing. Keep generated results and local data out of Git as previously configured; inspect `.gitignore`.
+- Commit logical tested increments. Previous suggested commit for 11.2: `git add simulation/evaluate_dynamic_estimation.py tests/test_dynamic_estimation.py`, `git commit -m "Validate dynamic state estimation and visual dropout prediction"`, then push. Whether executed is unknown. Do not commit/push automatically without checking user intent.
+
+## 4. Architecture and conventions
+
+Baseline simulation pipeline:
+
+```
+Aircraft dynamics -> onboard camera renderer -> image-only perception
+    -> metric pose / image geometry -> state estimator -> guidance
+    -> simulated aircraft response -> next camera image
+```
+
+Before Module 11.3, guidance used true state, and perception/estimation observed the resulting trajectory. The final arrow from vision-derived guidance back to dynamics is the next integration task. Simulator truth is permitted for rendering, simulated sensor generation, termination/evaluation and the explicit ground-truth baseline; it must not leak into vision navigation inputs. Separate truth from measurements and estimates in records. Never fill missing vision with truth silently.
+
+Runway-relative state: distance to threshold (positive before threshold, decreases on approach), signed cross-track error (positive right in existing scenarios), altitude above runway, yaw relative to runway direction. Existing `AircraftState` uses meters, m/s, radians internally; degree properties are used for reporting and guidance yaw input. Gamma is flight-path angle (negative descent). Roll and yaw signs must match existing code; inspect rotation matrices before changes. Camera and body/world conventions must be preserved. Ground-track angle is not generally yaw, and airspeed is not ground speed in wind.
+
+Current nominal simulated runway: 150 m length, 15 m width in dynamic perception; synthetic image 1280x720. Current dynamic baseline integrates at 20 Hz (dt=0.05 s), captures at 10 Hz (every second dynamics step). These are simulation choices, not hardware requirements.
+
+## 5. Completed functional modules
+
+### Modules 0–3: setup, synthetic runway, perspective and edge processing
+
+Implemented repo setup and synthetic data generation. `simulation/runway_generator.py`: top-down 1280x720 BGR image; grass (67,125,80), runway (105,105,105), white markings; default 340x640 px runway, TL(470,40), TR(810,40), BR(810,680), BL(470,680); edge lines x485/795 y50–670, centerline x640 y120–600. Ground truth separate from input. `simulation/perspective_transform.py`: `apply_perspective`, `transform_points`, `transform_ground_truth`, `draw_ground_truth`; default destination [[590,220],[690,220],[1080,680],[200,680]]. `simulation/generate_scenarios.py`: centered, runway_left/right, skewed_left/right, distant, partial_visibility.
+
+`perception/preprocessing.py`: `to_grayscale`, `gaussian_smoothing`, `preprocess_image`. `perception/edge_detection.py`: `calculate_gradients`, `detect_edges(image, low_threshold=50, high_threshold=150, kernel_size=5)` returns edges and debug gray/blurred; `normalize_for_display`. `perception/tune_edges.py`: interactive trackbars. `simulation/image_augmentation.py`: Gaussian noise. `perception/evaluate_edges.py`: batch evaluation. `perception/test_real_image.py`: loads `data/real/runway_01.jpg`, writes gray/blurred/edges/overlay to `results/real`, shows windows. Real still-image testing was introduced; no robust real-video validation established. Synthetic grass and runway have almost identical grayscale intensity (~105), so edge detection mainly sees markings, not surface boundaries.
+
+### Intermediate modules (4–10): known implemented functionality; exact numbering unverified
+
+- Line detection: Hough/line filtering, candidate runway boundary pairing; tested line detection and runway-pair selection.
+- Runway geometry: boundary/centerline and vanishing-point geometry, evaluation against synthetic truth. Refined boundary detector and adaptive geometry implemented. `geometry_evaluation.csv` compares baseline/refined left/right MAE, center and VP errors, runtime. Refinement is not uniformly better on every metric (e.g. centered baseline left/right MAE 4.87/4.49 px vs refined 3.48/1.89 px, center error 0.013 vs 1.79 px; one historical sample, not a universal conclusion).
+- Corner detection: runway mask and ordered corner extraction, corner accuracy checks; pose estimation from known metric runway geometry and camera calibration. Pose quality checks include reprojection error and validity.
+- Camera model: `camera/camera_model.py` (`PinholeCamera`), `camera/intrinsics.py` (`create_intrinsic_matrix`, `calculate_fov`), `camera/rotations.py` (`rotation_x/y/z`, `body_to_world_rotation`, `body_to_camera_rotation`). Projection and intrinsics tested.
+- World/rendering: `simulation/runway_world.py` (`RunwayWorld`), `simulation/camera_renderer.py` (`RunwayCameraRenderer`), `simulation/onboard_renderer.py` (`OnboardRunwayRenderer`). Synthetic metric scene rendered from camera pose.
+- Fixed-wing dynamics: `dynamics/aircraft_state.py`, `dynamics/fixed_wing.py` (`FixedWingAircraft`). Simplified aircraft model, RK4 integration supported. Not a validated aerodynamic model of SkyHauler.
+- Guidance: `guidance/controller.py` (`GuidanceMeasurement`, `GuidanceConfig`, `ApproachController`), `guidance/test_guidance.py` (`SCENARIOS`, `simulate`). Lateral alignment/lookahead, heading feedback, bank saturation, glide-path tracking, descent/climb saturation, threshold height and speed command. Ground-truth closed-loop baseline tested. Exact controller equations/gains should be read from local source.
+- Onboard camera: `camera/onboard_camera.py` (`CameraPose`, `aircraft_to_camera_pose`, `OnboardCamera`). Converts aircraft pose, including gamma and assumed angle of attack, to camera pose. `simulation/check_camera_integration` produced nine 720x1280x3 images (centered, closer, offset right/left, heading right/left, banked right/left, combined). `simulation/record_camera` produced 95 frames, mean 49.05 ms, p95 53.39 ms, 20.39 fps; `results/onboard_camera/approach.mp4`. These are desktop timings.
+- Hybrid perception: `perception/hybrid_perception.py`, `perception/refined_detector.py`, `perception/adaptive_geometry.py`, `perception/corner_detection.py`, `perception/pose_estimation.py`. Full metric pose when valid, geometry-only when boundaries are valid but full pose unavailable, lost otherwise. `simulation/perception_metrics.py` supports evaluation.
+- Dynamic perception: `simulation/evaluate_dynamic_perception.py` renders ground-truth-guided approach history and runs hybrid perception independently frame by frame; exports video, CSV and plots. This is not vision feedback control.
+
+### Hybrid perception interface (recovered source)
+
+`HybridPerception(camera_matrix=None, config=None).process(image)` -> `(result, debug)`. `PerceptionMode`: FULL_POSE, GEOMETRY_ONLY, LOST. `PerceptionResult(mode, pose=None, geometry=None, corners=None, reason="")`; `has_pose` requires FULL_POSE and non-null pose; `has_geometry` checks non-null geometry. Pose keys: `distance_to_threshold_m`, `cross_track_error_m`, `altitude_m`, `yaw_deg`, `roll_deg`, `pitch_deg`, `reprojection_rmse_px`. `PerceptionConfig`: runway_length=150, runway_width=15, max_saturation=40, max_reprojection_rmse=2, min_area_agreement=.85, max_boundary_rmse=3, min_inlier_ratio=.60, reference_fraction=.85. Verify current source before use. Pose validation requires finite values, positive distance and altitude, reprojection RMSE within limit. Boundary validation checks RMSE/inlier ratio. Selection prioritizes valid pose, then geometry, then lost. Geometry-only is not a full metric navigation measurement.
+
+### Module 11.1 — prediction-correction state estimator (implemented/tested)
+
+`estimation/state_estimator.py`: `NavigationState(distance,cross_track,altitude,yaw)` frozen dataclass with `as_array/from_array`; `MotionMeasurement(airspeed,gamma,yaw_rate)` frozen; radians internally. `EstimatorStatus`: UNINITIALIZED, TRACKING, PREDICTING, UNRELIABLE. `StateEstimator(config=None)` exposes `reset`, `initialized`, `state`, `initialize`, `predict(motion,dt)`, `correct(measurement)`, `step(motion,dt,measurement=None)`, accepted/rejected counts, `last_innovation`, `last_rejection_reason`, `time_since_update`.
+
+Prediction uses Euler integration of [-V cos(gamma) cos(yaw), V cos(gamma) sin(yaw), V sin(gamma), yaw_rate], with angle wrapping. This assumes no wind and ideal motion inputs in current tests. Correction uses per-component fixed gains on innovations (wrap yaw innovation). Defaults: gains distance .25, cross .35, altitude .35, yaw .50; gates 5 m, 2 m, 1.5 m, 5 degrees; max_prediction_time=1.0 s. Reject entire measurement if any innovation exceeds its gate. Positive dt and nonnegative airspeed required; invalid pose rejected. Accepted correction resets age and status TRACKING. Prediction sets PREDICTING until age exceeds configured limit, then UNRELIABLE. No covariance, no explicit robust reacquisition after prolonged outage, no wind estimation. Not an EKF.
+
+Artificial noisy pose test included an outlier at 5 s and dropouts 3–3.7 s and 6.5–7.8 s; plots demonstrated smoothing, outlier rejection and timeout. Exact numeric synthetic noise parameters not recovered.
+
+### Module 11.2 — dynamic state estimation (implemented, two experiments reported)
+
+`simulation/evaluate_dynamic_estimation.py` and `tests/test_dynamic_estimation.py` were provided in chat; actual experiment output confirms evaluator ran. Latest unit-test result for these new tests was not reported. Expected 15 tests cover conversion, yaw wrapping, geometry/lost handling, motion and invalid interval, linear/angular error, RMSE with missing/empty samples, records initialized/uninitialized and prediction between camera frames.
+
+Evaluator reuses `reconstruct_state`, `create_record`, `save_records` from dynamic perception. `perception_to_measurement(result)` returns metric NavigationState only for full pose, converts yaw degrees to radians. `create_motion_measurement(previous,current)` uses previous simulated airspeed/gamma and wrapped yaw difference / dt: ideal simulated telemetry, not a real sensor model. Predict at 20 Hz; capture/correct at 10 Hz; no correction for geometry-only/lost. Record filtered states (yaw degrees), estimator status, age, accepted flag/counts, estimation latency. Compare raw/filtered RMSE on matched valid samples, separately report prediction-only errors. Mask UNRELIABLE in plots. Outputs `results/dynamic_estimation/<scenario>/measurements.csv` and `evaluation.png`; no video in this module. CLI `--scenario centered|combined`, `--no-display` supported in supplied code. Verify local copy.
+
+## 6. Reported tests and experiments
+
+### Unit tests
+
+Recovered actual pytest transcript: **192 passed in 2.57 s**, Python 3.11.18 / pytest 9.2.0. This predates confirmation of new 11.2 tests; do not claim 207 passed. Counts by file:
+
+| Test file (under tests/) | Passed |
+|---|---:|
+| test_camera_model.py | 15 |
+| test_corner_detection.py | 13 |
+| test_edge_detection.py | 10 |
+| test_fixed_wing.py | 17 |
+| test_guidance.py | 20 |
+| test_hybrid_perception.py | 15 |
+| test_line_detection.py | 13 |
+| test_onboard_camera.py | 14 |
+| test_perception_metrics.py | 10 |
+| test_perspective_transform.py | 7 |
+| test_pose_estimation.py | 15 |
+| test_runway_generator.py | 9 |
+| test_runway_geometry.py | 12 |
+| test_state_estimator.py | 22 |
+
+### Ground-truth-guided approach baseline
+
+`python -m guidance.test_guidance --scenario <name>`. Initial distance 150 m, speed 15 m/s, roll/gamma 0; initial cross/alt/yaw below. Final distance negative indicates threshold crossed on a discrete step. All except too_high met the then-used approach criteria; this is not touchdown success.
+
+| Scenario | Initial cross m / altitude m / yaw deg | Time s | Final distance m | Final cross m | Final altitude m | Outcome |
+|---|---|---:|---:|---:|---:|---|
+| centered | 0/15/0 | 10.05 | -.174 | 0 | 2.097 | pass |
+| offset_right | 10/15/0 | 10.10 | -.155 | .034 | 2.101 | pass |
+| offset_left | -10/15/0 | 10.10 | mirror | mirror | ~2.101 | pass |
+| heading_error | 0/15/15 | 10.10 | -.451 | .020 | 2.073 | pass |
+| too_high | 0/22/0 | 10.10 | -.211 | 0 | 2.767 | altitude fail |
+| too_low | 0/8/0 | 10.05 | -.550 | 0 | 1.421 | pass |
+| combined | 15/20/10 | 10.25 | -.456 | .079 | 2.513 | pass |
+
+Desired threshold height approximately 2 m. Combined final yaw -.126 deg, roll -.038 deg, gamma -5.567 deg; centered gamma -5.115 deg. Inspect source for exact acceptance thresholds; do not adjust merely to make too_high pass.
+
+### Dynamic perception (open-loop observation)
+
+`python -m simulation.evaluate_dynamic_perception --scenario centered` (or combined). Outputs `results/dynamic_perception/<scenario>/approach.mp4`, `measurements.csv`, `evaluation.png`.
+
+| Metric | Centered | Combined |
+|---|---:|---:|
+| Frames | 101 | 103 |
+| Approach duration s | 10.05 | 10.25 |
+| FULL_POSE / GEOMETRY_ONLY / LOST | 94/1/6 | 92/10/1 |
+| Full pose % | 93.07 | 89.32 |
+| Any detection % | 94.06 | 99.03 |
+| Distance MAE / RMSE / bias m | .8057/1.1411/.7958 | .6927/.9364/.6820 |
+| Cross MAE / RMSE / bias m | .0137/.0358/-.0137 | .0656/.0960/-.0191 |
+| Altitude MAE / RMSE / bias m | .0507/.0713/-.0179 | .0934/.1487/-.0351 |
+| Yaw MAE / RMSE / bias deg | .0038/.0147/.0034 | .0460/.0626/.0279 |
+| Total mean / p95 ms | 72.55/80.66 | 73.37/79.63 |
+| Throughput fps | 13.78 | 13.63 |
+
+All frames within 100 ms in these runs. Centered last full pose at ~11 m, lost at 9.5 m, geometry at 8 m, lost from 6.5 m. Combined first geometry-only ~39.1 m, intermittent, sustained from ~10.7 m, lost at .3 m. Close-range visibility loss is expected as runway leaves camera FOV; cannot assume four corners always visible.
+
+### Dynamic estimation (Module 11.2 latest results)
+
+| Metric | Centered | Combined |
+|---|---:|---:|
+| Frames | 101 | 103 |
+| TRACKING / PREDICTING / UNRELIABLE | 94/7/0 | 92/11/0 |
+| Accepted / rejected | 94/0 | 92/0 |
+| Max age s | .7 | .8 |
+| Raw pose availability % | 93.07 | 89.32 |
+| Estimator status availability % | 100 | 100 |
+| Distance RMSE raw -> filtered m | 1.1411 -> 1.0978 | .9364 -> .9328 |
+| Cross RMSE raw -> filtered m | .0358 -> .0235 | .0960 -> .0581 |
+| Altitude RMSE raw -> filtered m | .0713 -> .0326 | .1487 -> .1004 |
+| Yaw RMSE raw -> filtered deg | .0147 -> .0087 | .0626 -> .0553 |
+| Prediction-only distance RMSE m | .0269 | .0638 |
+| Prediction-only cross RMSE m | .0039 | .0074 |
+| Prediction-only altitude RMSE m | .0093 | .0143 |
+| Prediction-only yaw RMSE deg | .0263 | .0161 |
+| Render mean / p95 ms | 34.518/38.447 | 33.680/37.648 |
+| Perception mean / p95 ms | 15.765/18.875 | 16.684/21.716 |
+| Estimation mean / p95 ms | .153/.204 | .157/.225 |
+| Total mean / p95 ms | 50.435/54.736 | 50.521/58.407 |
+| Within 100 ms % | 98.02 | 100 |
+
+Centered improvement distance 3.79%, cross 34.51%, altitude 54.27%, yaw 40.58%; combined .39%, 39.46%, 32.45%, 11.63%. Two centered latency spikes ~112 and 158 ms. Combined prediction-only maxima distance .1645 m, cross .0153 m, altitude .0287 m, yaw .0174 deg. Last camera samples were before threshold crossing (~.6 m at 10 s centered, .3 m at 10.2 s combined).
+
+Interpretation: filtering helps lateral/vertical noise, but systematic distance bias remains. Ideal motion inputs explain extremely small prediction errors. No timeout or innovation rejection exercised in these two dynamic runs (artificial 11.1 test did exercise them). Status availability is not proof of accuracy or reliability. Desktop timing is not Pi performance. User explicitly asked that noisy airspeed, wind, different runway types and other limitations be addressed later; agreed roadmap below.
+
+## 7. Prior stopping point and design brief — Module 11.3
+
+See §12 for the implementation and verified results. The original design brief below preserves the preceding handover.
+
+The last user message before requesting this handover was “okay next”. Assistant introduced Module 11.3, explained feedback and comparison, and requested existing source files to avoid guessing APIs. No 11.3 implementation was delivered. The new local chat can inspect the repository instead of asking for uploads. An older `test_guidance.py` snapshot was recovered during this handover, so its known interface is below; still verify local source.
+
+### Proposed deliverables (not created yet)
+
+- `simulation/closed_loop_approach.py`: shared simulation runner with three navigation modes.
+- `simulation/compare_closed_loop.py`: reproducible comparison, metrics and plots.
+- `tests/test_closed_loop_approach.py`: integration and failure-path tests.
+- `results/closed_loop/ground_truth/`, `raw_vision/`, `filtered_vision/`: proposed output organization; scenario subfolders may be appropriate.
+
+### Three-mode experiment
+
+1. `ground_truth`: perfect navigation state as ideal reference.
+2. `raw_vision`: unfiltered full visual pose; no hidden true-state substitution.
+3. `filtered_vision`: estimator prediction and correction, with explicit status/age checks.
+
+Same dynamics, initial conditions, runway geometry, guidance configuration, integration rate and command scheduling for a fair comparison. Start with centered and combined; expand to all seven scenarios after basic integration works. The existing ground-truth controller runs at 20 Hz and camera at 10 Hz; the exact fair command-update policy for raw/filtered modes has not yet been agreed. Explicitly document whether commands are held between frames and how long a raw observation is usable. Do not confuse a held observation with a fresh observation. Define behavior on missing/invalid measurements before implementation. A simulation-only fail-stop with a recorded reason is preferable to silent ground-truth fallback; it is not a real aircraft abort procedure. No hardware communication or actuation in this module.
+
+### Known integration interfaces from recovered snapshots
+
+`guidance.test_guidance.simulate(scenario_name, config=None, dt=0.05, max_time=30.0)` returns `(history, final_state, status, time)`. Constructs `AircraftState(distance_m, cross_track_m, altitude_m, airspeed_mps, roll_rad, gamma_rad, yaw_rad)` and `FixedWingAircraft(state=initial_state)`. `ApproachController(config)`; `GuidanceMeasurement(distance_m=..., cross_track_m=..., altitude_m=..., yaw_deg=...)`; `command, debug = controller.compute_command(measurement)`; `aircraft.step(command, dt=dt, method="rk4")`. `aircraft.state` provides degree properties `roll_deg`, `gamma_deg`, `yaw_deg`. History keys `time`, `distance`, `cross_track`, `altitude`, `airspeed`, `roll`, `gamma`, `yaw`, plus debug. Existing termination statuses TIMEOUT, GROUND_CONTACT, THRESHOLD_REACHED; ground contact takes precedence. Existing history records pre-step states, so final threshold state must be recorded separately or appended explicitly in new evaluator.
+
+`simulation.evaluate_dynamic_perception.reconstruct_state(row)` converts degree fields back to radians. `renderer=OnboardRunwayRenderer()`; `camera=OnboardCamera(renderer)`; camera intrinsics `renderer.renderer.camera.K`; `perception=HybridPerception(camera_matrix=K, config=PerceptionConfig(runway_length=150., runway_width=15.))`; `image=camera.capture(state)`; `result,debug=perception.process(image)`. Existing helpers `create_record(row,result,debug,render_ms,perception_ms)`, `draw_overlay(image,result,record)`, `save_records(records,output_path)`, `print_metrics`, `plot_evaluation`. Record fields include true and estimated distance/cross/altitude/yaw, mode, pose/geometry status, reprojection RMSE, render/perception/total timing. Missing metric pose is NaN, not zero.
+
+Inspect `simulation/evaluate_dynamic_estimation.py` for latest conversion and logging helpers. Do not reuse its precomputed trajectory as the feedback trajectory: each mode must evolve its own simulated state based on its own guidance outputs. Ideal simulated motion inputs remain an explicitly labeled baseline assumption. For 11.3, truth may generate ideal telemetry but must not directly supply the four navigation fields to raw/filtered guidance. Audit the data path and test it.
+
+### Metrics and outputs
+
+Record top-down and side-view trajectories, true and estimated navigation states, commands, perception mode, estimator status/age, timing, termination reason, final threshold state. Compare cross-track RMSE, final cross-track and heading errors, altitude/glide-path error, command variation/smoothness, detection and estimator availability, latency, completion/failure. Use matched or clearly defined evaluation intervals; do not reward a run that stops early simply because it has fewer errors. Compare threshold arrival criteria separately from termination status. Threshold crossing is not landing success. Include failure cases, not only successful runs.
+
+### First actions in the local chat
+
+1. Inspect repo tree, README, Git status/log, actual `guidance/controller.py`, `guidance/test_guidance.py`, `dynamics/aircraft_state.py`, `dynamics/fixed_wing.py`, `camera/onboard_camera.py`, `simulation/onboard_renderer.py`, `perception/hybrid_perception.py`, `estimation/state_estimator.py`, `simulation/evaluate_dynamic_perception.py`, `simulation/evaluate_dynamic_estimation.py`, relevant tests. Verify exact signatures, signs, config, command fields and existing acceptance criteria.
+2. Run current unit suite and verify 11.2 tests/results; report actual outcomes. Do not assume the old 192-pass result is current.
+3. Explain the 11.3 integration design and timing/measurement policy; implement incremental simulation-only runner and tests. Check that vision modes cannot consume true navigation state, missing data are handled explicitly, and termination records are correct.
+4. Run centered and combined for all modes, examine plots and metrics, discuss failures and only then proceed. Do not tune solely to force successful outcomes. Preserve reproducibility and report any changes from the agreed baseline.
+
+## 8. Known limitations and unresolved issues
+
+- Synthetic environment is simplified, mostly clean marked runway, fixed dimensions, known camera intrinsics. Real texture, illumination, shadows, glare, motion blur, vibration, rolling shutter, occlusion, worn markings and background clutter are not validated.
+- Four-corner pose fails near threshold and under partial visibility. Geometry-only gives useful image alignment but not automatically metric distance/altitude/yaw. Need observability analysis and alternate cues. Monocular metric scale requires known geometry/calibration or other measurements; an arbitrary unmarked road cannot be assumed to provide it.
+- Positive distance bias (~0.7–0.8 m mean) persists after filtering; investigate corner localization, geometry and calibration rather than merely increasing smoothing.
+- No wind model in current baseline. Ground velocity = air-relative velocity + wind velocity; airspeed and yaw cannot alone predict ground-relative position in wind. Need wind/gust modeling and ground-velocity information, with appropriate coordinate transforms.
+- Ideal airspeed/gamma/yaw-rate inputs in current estimator; no realistic noise, bias, latency, asynchronous timestamps or sensor dropout model. Prediction-only results are optimistic. Flight-path angle is not pitch; angle of attack matters.
+- Fixed gains and fixed innovation gates, no uncertainty propagation/covariance, no robust reinitialization/reacquisition policy after prolonged loss. One-second timeout experimental, not a certified limit. Consider EKF or other uncertainty-aware estimator only after requirements and baseline comparisons; not implemented.
+- Current dynamic runs did not exercise long outage or rejection. Need explicit stress tests, outliers, false positives, sustained loss, stale measurements and latency spikes.
+- No closed-loop vision performance yet; estimation RMSE does not guarantee stable control. Noise may cause oscillation, bias persistent error, filtering lag.
+- Ground-truth too_high case fails altitude criterion. Do not hide this baseline limitation.
+- Simplified dynamics not identified from actual aircraft. No verified flare/touchdown/ground roll, wind envelope, stall protection, actuator response or aircraft-specific safety envelope.
+- No real recorded landing video validation, Pi benchmark, camera calibration, actual ArduPilot Plane integration, SITL evidence or flight testing demonstrated. No quantitative real-world acceptance criteria agreed yet.
+- Exact module 4–10 numbering, latest commit, current dependency versions and new 11.2 unit-test outcomes require local verification.
+
+## 9. Development roadmap (agreed provisional ordering)
+
+| Phase / module | Work | Status |
+|---|---|---|
+| Phase 1 / through 11.2 | Synthetic scenes, CV, pose, dynamics, guidance baseline, camera, hybrid perception, estimator and dynamic evaluation | Implemented baseline; limitations above |
+| 11.3 | Vision-based closed-loop approach simulation; truth/raw/filtered comparison | Implemented and locally evaluated; pending user review |
+| 11.4 | Baseline comparison and failure handling, systematic stress cases | Planned |
+| 11.5 | Simulated terminal approach and landing phases; distinguish approach, flare, touchdown, ground roll | Planned |
+| 12.1 | Wind and gust modeling | Planned |
+| 12.2 | Sensor noise, bias, latency, dropout, asynchronous timing | Planned |
+| 12.3 | Uncertainty-aware estimation and robust loss/reacquisition | Planned |
+| 12.4 | Different runway/surface types and environmental conditions | Planned |
+| 12.5 | Monte Carlo and robustness evaluation | Planned |
+| 13.1 | Actual recorded aircraft landing videos | Planned; first real-flight-data validation |
+| 13.2 | Detector improvements based on real data | Planned |
+| 13.3 | Camera calibration and mount characterization | Planned |
+| 13.4 | Raspberry Pi performance benchmarking | Planned |
+| 13.5 | ArduPilot Plane SITL and telemetry/interface investigation | Planned |
+| 14.1 | Ground and hardware testing | Planned |
+| 14.2 | Live read-only shadow mode during manual landings | Planned |
+| 14.3 | Compare proposed corrections and synchronized flight logs | Planned |
+| 14.4 | Independent technical/safety review | Planned |
+| 14.5 | Controlled experimental vision-based flight trials only if independently approved and prior gates met | Conditional future work |
+
+Roadmap numbering is provisional and can be refined based on results; do not skip validation gates. Surface work should include marked asphalt/runway, athletic-track appearance, unmarked tarred surface and grass as feasible. Marker-assisted detection may be a research baseline, not an assumption that all sites have markers. LARD dataset was mentioned as a possible resource, not downloaded or validated. Keep real dataset acquisition, calibration and evaluation separate from simulation truth.
+
+## 10. Validation and safety requirements
+
+The user explicitly agreed to this order: **actual recorded aircraft landing videos -> live read-only shadow testing during manual landings -> only afterward consider full vision-based flight testing**. Simulation and SITL/ground testing support these gates; they do not replace real-data validation.
+
+- Recorded videos: test detection, temporal continuity, false positives, loss, latency and estimated corrections. Metric pose accuracy needs calibration, known scene geometry and independent ground truth (instrumented/synchronized logs or reliable labels). Video alone cannot prove control performance. Keep representative holdout data and document conditions.
+- Shadow mode: qualified pilot remains in manual control; companion system reads camera/telemetry and logs estimates and hypothetical corrections only. No actuator/control commands, mode changes or automatic takeover. Compare synchronized estimates/corrections with independent flight logs and expert assessment. Establish safe mounting, power isolation and logging before testing.
+- Full flight experiments are conditional, not an automatic next step. Require independent qualified review of aircraft, software, interfaces, failure handling, human override, site, operating envelope, applicable rules/permissions and test plan. Use authorized designated test areas away from uninvolved people, vehicles and buildings. Active campus roads and athletic tracks are not appropriate test sites merely because they resemble candidate surfaces. Do not infer legal approval.
+- ArduPilot remains responsible for low-level stabilization in the eventual architecture. Real control authority, transition/abort behavior, watchdogs and fail-safe integration require separate verified design and review. Simulation fail-stop is not a physical flight fail-safe. No direct hardware control in Module 11.3.
+- Define quantitative acceptance criteria before each real-world stage with qualified reviewers, including accuracy, availability, false-positive rate, latency/staleness, environmental envelope and failure behavior. No numeric real-world thresholds have been agreed. Do not reuse synthetic thresholds as safety limits.
+
+## 11. Provenance and handover completeness
+
+This handover uses the prior project discussion, reported terminal outputs and recovered snapshots of `test_guidance.py`, `state_estimator.py`, `hybrid_perception.py`, `evaluate_dynamic_perception.py`, `geometry_evaluation.csv` and a pytest transcript ending in 192 passed. The cloud conversation did not have the live local repository. Some older module descriptions and 11.2 evaluator details are recovered from discussion rather than freshly inspected source. No tests were rerun during handover. Treat the local code as authoritative if discrepancies arise, report them, and update this document after verification. Do not invent historical results or missing specifications.
+
+## 12. Module 11.3 implementation and local verification
+
+- `simulation/closed_loop_approach.py` implements `run_approach`, `NavigationMode`, and per-tick `ApproachSample` records. Each mode starts from the same scenario initial condition and independently evolves a `FixedWingAircraft` using the existing controller and RK4. The reference input is simulator truth. The vision inputs are the validated full metric pose or the estimate initialized and corrected from those poses. The image processor receives BGR pixels only. Ideal simulated airspeed, flight-path angle and yaw-rate telemetry goes to the filter. Scene runway dimensions and camera intrinsics are shared with perception.
+- All modes compute commands on the 20 Hz grid. The camera is sampled at 10 Hz. Raw pose is held between camera slots and invalidated at the next slot if a usable full pose is absent. The filter predicts over elapsed tick timestamps, corrects on valid full pose and observes its existing prediction timeout and gates. Geometry-only data does not enter metric guidance. Missing, unreliable or out-of-domain navigation stops simulation with a recorded reason. Ground contact takes precedence over crossing the threshold. Each run includes the final state, without a further command.
+- `simulation/compare_closed_loop.py` exports per-mode `approach.csv` files and comparison `summary.csv` and `evaluation.png` files under the ignored `results/closed_loop/` directory. Cross-track and glide-path RMSE use the shared elapsed interval ending at the earliest stop. Command variation is the sum of absolute increments for commands executed within that interval. Availability and latency use each run's own camera or estimator ticks. Threshold criteria are evaluated separately using the original limits of 1 m cross-track, 5° heading and roll, and 0.75 m from target height. Optional `--outage START_S END_S` suppresses camera slots in that half-open interval.
+- `tests/test_closed_loop_approach.py` adds 23 cases covering legacy baseline equivalence, image-only vision input and command response, actual renderer/perception execution, cadence, held pose, invalid or absent pose, gates, timeout boundary, termination priority and configuration. In the `uav-landing` Python 3.11.18 environment, `python -m pytest -q tests` gave **230 passed in 6.31 s**. Unscoped discovery gave **230 passed and two pre-existing fixture errors** in the interactive `perception/test_corners.py` and `perception/test_pose.py` scripts. Before 11.3 edits, unscoped discovery yielded 207 passes and the same two errors, verifying the 15 Module 11.2 tests.
+- Repository audit at `7e06b12` on `main`, tracking `origin/main`: the 11.2 evaluator and its tests were tracked, but the estimator package, its dedicated tests and this context file started untracked. Include the estimator runtime files in a publication so that a clean checkout can import them. The README checklist is stale and `requirements.txt` is empty. The local Conda launcher produced a Windows DLL relocation error, so verification invoked the environment's `python.exe` directly.
+
+Nominal centered and combined runs both reached the threshold with ground truth and filtered vision and met the simulated arrival limits. Raw vision stopped at 9.20 s on the first unavailable full pose, respectively 12.52 m and 15.24 m before the threshold. Filtered threshold heights were 2.163 m and 2.575 m, compared with 2.097 m and 2.513 m in the truth reference. Filtered cross-track errors at crossing were 0.004 m and 0.078 m. Centered and combined filtering accepted 93 and 92 poses respectively, rejected none, and commanded through maximum observation ages of 0.70 s and 0.80 s.
+
+Across all seven nominal scenarios, ground truth and filtered vision each crossed seven thresholds and met the arrival limits in six. The `too_high` threshold heights were 2.767 m and 2.807 m respectively, above the 2.75 m upper limit. Raw vision stopped before the threshold in all seven, including at 3.20 s in `heading_error` and 2.60 s in `too_high`. In centered, summed absolute bank-command increments over 0–9.20 s were 14.02° raw and 3.34° filtered, while both vision modes had approximately 0.54 m glide-path RMSE over that interval.
+
+The centered 3–5 s injected camera outage stopped raw guidance at 3.00 s and filtered guidance at 3.95 s. The last accepted pose was at 2.90 s. The filter commanded at 3.90 s and stopped on the next tick at observation age 1.05 s. Truth guidance completed its usual trajectory.
+
+The closed-loop comparison demonstrates that model-based prediction can bridge late visual pose loss under clean, still-air simulation with ideal telemetry. It also exposes sensitivity to the raw-mode loss policy and the detector's four-corner requirement. The desktop timing fields measure computation without modelling processing delay in simulated time. Existing limitations around pose bias, wind, realistic sensor behaviour, partial visibility and estimate confidence remain. After user review, the next step is Module 11.4, systematic comparison and failure injection, including intermittent loss, outliers, and recovery policy. Flare, touchdown, hardware integration and flight validation remain later stages.
