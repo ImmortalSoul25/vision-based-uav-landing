@@ -218,7 +218,7 @@ class StateEstimator:
 
         if (
             self.time_since_update
-            > self.config.max_prediction_time
+            > self.config.max_prediction_time + 1e-12
         ):
             self.status = EstimatorStatus.UNRELIABLE
         else:

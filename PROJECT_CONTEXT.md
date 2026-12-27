@@ -1,6 +1,6 @@
 # PROJECT_CONTEXT — Vision-Based Autonomous Landing System for Fixed-Wing UAVs
 
-**Handover checkpoint:** Module 11.3 implemented and locally evaluated. User review and Git publication are pending. December 2026.
+**Handover checkpoint:** Module 11.4 implemented and locally evaluated. User review and Git publication are pending. December 2026.
 
 ## 0. Instructions for the receiving ChatGPT conversation
 
@@ -245,8 +245,8 @@ Record top-down and side-view trajectories, true and estimated navigation states
 | Phase / module | Work | Status |
 |---|---|---|
 | Phase 1 / through 11.2 | Synthetic scenes, CV, pose, dynamics, guidance baseline, camera, hybrid perception, estimator and dynamic evaluation | Implemented baseline; limitations above |
-| 11.3 | Vision-based closed-loop approach simulation; truth/raw/filtered comparison | Implemented and locally evaluated; pending user review |
-| 11.4 | Baseline comparison and failure handling, systematic stress cases | Planned |
+| 11.3 | Vision-based closed-loop approach simulation; truth/raw/filtered comparison | Implemented, evaluated, and committed |
+| 11.4 | Baseline comparison and failure handling, systematic stress cases | Implemented and locally evaluated, pending user review |
 | 11.5 | Simulated terminal approach and landing phases; distinguish approach, flare, touchdown, ground roll | Planned |
 | 12.1 | Wind and gust modeling | Planned |
 | 12.2 | Sensor noise, bias, latency, dropout, asynchronous timing | Planned |
@@ -295,3 +295,18 @@ Across all seven nominal scenarios, ground truth and filtered vision each crosse
 The centered 3–5 s injected camera outage stopped raw guidance at 3.00 s and filtered guidance at 3.95 s. The last accepted pose was at 2.90 s. The filter commanded at 3.90 s and stopped on the next tick at observation age 1.05 s. Truth guidance completed its usual trajectory.
 
 The closed-loop comparison demonstrates that model-based prediction can bridge late visual pose loss under clean, still-air simulation with ideal telemetry. It also exposes sensitivity to the raw-mode loss policy and the detector's four-corner requirement. The desktop timing fields measure computation without modelling processing delay in simulated time. Existing limitations around pose bias, wind, realistic sensor behaviour, partial visibility and estimate confidence remain. After user review, the next step is Module 11.4, systematic comparison and failure injection, including intermittent loss, outliers, and recovery policy. Flare, touchdown, hardware integration and flight validation remain later stages.
+
+## 13. Module 11.4 failure experiments and recovery policy
+
+Module 11.3 was committed at `e5d7a9a` on `main`, tracking `origin/main`. Module 11.4 preserves the original guidance gains, estimator gains and gates, camera cadence, and still-air dynamics.
+
+- `simulation/evaluate_approach_failures.py` defines six deterministic cases and runs all three modes on the same initial condition. The nominal case has no injected fault. Intermittent loss drops camera slots at 3.0, 3.2, and 3.4 s. Short loss drops six slots from 3.0 through 3.5 s. Sustained loss drops slots from 3.0 through 4.4 s while the run remains active. The two single-frame cross-track offsets at 3.0 s are +8 m and +1.2 m.
+- `simulation/closed_loop_approach.py` applies the optional experiment hook to detector results, supplies no truth fields to the hook, and logs fault labels. The pose quality fields are retained for bias experiments so the innovation gate sees a believable input. A current pose can correct a prediction through the inclusive configured deadline. An expired prediction cannot be revived by a pose arriving on the same tick. The final sample records navigation unavailable and issues no command. Raw vision retains the first-missed-slot stop policy.
+- `estimation/state_estimator.py` allows a 1 ps floating-point tolerance at its inclusive time boundary, consistent with the runner. `simulation/compare_closed_loop.py` exposes the run CSV writer for reuse. Results are ignored under `results/approach_failures/<scenario>/<case>/` and include three run CSVs, a summary and an evaluation plot. The harness drops delivered measurements after perception, so dropped results can still have measured rendering and perception times.
+- `tests/test_approach_failures.py` adds eight cases covering measurement transformation, intermittent and short loss, recovery, raw stop, truth isolation, large and plausible outliers, and returning poses at and beyond the deadline. `python -m pytest -q tests` in `uav-landing` reported **238 passed in 13.12 s**.
+
+Both centered and combined completed all six cases with truth. Filtered vision met the threshold criteria in five of six in each scenario. The first accepted clean corrections after intermittent and short loss were at 3.50 s and 3.60 s respectively. In sustained loss, raw stopped at 3.00 s and filtered stopped at 3.95 s, at 1.05 s of observation age. Raw completed none of the experiments and stopped at 3.00 s in every loss case.
+
+Both filtered runs rejected the +8 m outlier and corrected on the next clean frame at 3.10 s. In centered, raw commanded −17.22° bank on the outlier frame and filtered commanded +0.04°. Both filtered runs accepted the +1.2 m bias. At that tick, the filtered cross-track input error versus truth was +0.41 m centered and +0.37 m combined. The centered filtered bank changed from +0.02° in the nominal run to −0.88° in the biased run at the same tick. These cases show why consistency with the predicted state cannot establish visual correctness. A persistent or correlated false pose, realistic telemetry, and recovery after a stop remain unevaluated.
+
+After review, Module 11.5 starts with defining simulated terminal approach phase transitions and measurable flare and touchdown outputs. No real command or flight qualification follows from these experiments.

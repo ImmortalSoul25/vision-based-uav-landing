@@ -53,6 +53,15 @@ def _sample_row(sample: ApproachSample) -> dict:
     return row
 
 
+def save_approach(path: Path, run: ApproachRun) -> None:
+    """Export the run with termination metadata on its final row."""
+    rows = [_sample_row(sample) for sample in run.samples]
+    for row in rows:
+        row.update(termination=None, termination_reason=None)
+    rows[-1].update(termination=run.termination.value, termination_reason=run.reason)
+    _write_csv(path, rows)
+
+
 def summarize(
     run: ApproachRun, config: GuidanceConfig, common_end_s: float,
 ) -> dict:
@@ -185,11 +194,7 @@ def main() -> None:
         summary = summarize(run, config, common_end)
         summaries.append(dict(mode=mode.value, **summary))
         directory = OUTPUT_ROOT / mode.value / case
-        rows = [_sample_row(sample) for sample in run.samples]
-        for row in rows:
-            row.update(termination=None, termination_reason=None)
-        rows[-1].update(termination=run.termination.value, termination_reason=run.reason)
-        _write_csv(directory / "approach.csv", rows)
+        save_approach(directory / "approach.csv", run)
         print(
             f"{mode.value}: {run.termination.value} at {summary['duration_s']:.2f} s "
             f"({run.reason}), threshold criteria met={summary['threshold_criteria_met']}"

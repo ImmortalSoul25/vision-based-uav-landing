@@ -57,6 +57,7 @@ class ApproachSample:
     render_ms: float | None = None
     perception_ms: float | None = None
     estimation_ms: float | None = None
+    measurement_fault: str = ""
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,9 @@ def run_approach(
     estimator_config: EstimatorConfig | None = None,
     renderer: OnboardRunwayRenderer | None = None,
     process_image: Callable[[np.ndarray], tuple[PerceptionResult, dict]] | None = None,
+    measurement_fault: Callable[
+        [int, PerceptionResult], tuple[PerceptionResult, str]
+    ] | None = None,
     dt: float = 0.05,
     camera_stride: int = 2,
     max_time: float = 30.0,
@@ -103,6 +107,8 @@ def run_approach(
     A camera outage suppresses frames in the half-open simulated time interval.
     The optional image processor receives pixels only. Ideal motion telemetry
     is generated from the preceding simulated integration interval.
+    The optional experiment hook receives the camera slot index and visual
+    result and returns the delivered result and a fault label.
     """
     mode = NavigationMode(mode)
     if not math.isfinite(dt) or dt <= 0:
@@ -161,6 +167,7 @@ def run_approach(
         result = None
         render_ms = perception_ms = reprojection = None
         reason = ""
+        fault = ""
         if camera_due:
             if outage is not None and outage[0] <= time_s < outage[1]:
                 reason = "Simulated camera outage"
@@ -171,6 +178,8 @@ def run_approach(
                 result, _ = process_image(image)
                 render_ms = (rendered - start) * 1000
                 perception_ms = (perf_counter() - rendered) * 1000
+                if measurement_fault is not None:
+                    result, fault = measurement_fault(tick // camera_stride, result)
                 reason = result.reason
                 if result.has_pose:
                     if validate_pose(result.pose, perception_config):
@@ -191,16 +200,18 @@ def run_approach(
                     create_motion_measurement(previous_telemetry, telemetry), interval,
                 )
             previous_telemetry = telemetry
-            if raw_pose is not None:
+            expired = (
+                last_observation_time is not None
+                and time_s - last_observation_time > estimator.config.max_prediction_time + 1e-12
+            )
+            if raw_pose is not None and not expired:
                 correction = estimator.correct(raw_pose)
                 if correction:
                     last_observation_time = time_s
             age = None if last_observation_time is None else time_s - last_observation_time
             nav = estimator.state
             # Enforce both the estimator status and the timestamp-based age limit.
-            if estimator.status is EstimatorStatus.UNRELIABLE or (
-                age is not None and age > estimator.config.max_prediction_time + 1e-12
-            ):
+            if expired or estimator.status is EstimatorStatus.UNRELIABLE:
                 nav = None
             estimation_ms = (perf_counter() - start) * 1000
         elif mode is NavigationMode.RAW_VISION:
@@ -235,7 +246,7 @@ def run_approach(
             result.mode if result is not None else None, reason, reprojection,
             estimator.status if estimator is not None else None, age, correction,
             estimator.last_rejection_reason if correction is False else None,
-            render_ms, perception_ms, estimation_ms,
+            render_ms, perception_ms, estimation_ms, fault,
         ))
         if stop is not None:
             return ApproachRun(samples, stop, stop_reason)
