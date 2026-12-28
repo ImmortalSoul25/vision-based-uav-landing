@@ -21,6 +21,7 @@ from simulation.perspective_transform import (
 
 
 class RunwayCameraRenderer:
+    border_mode = cv2.BORDER_CONSTANT
 
     def __init__(
         self,
@@ -131,7 +132,7 @@ class RunwayCameraRenderer:
             H,
             (width, height),
             flags=cv2.INTER_LINEAR,
-            borderMode=cv2.BORDER_CONSTANT,
+            borderMode=self.border_mode,
             borderValue=grass
         )
 

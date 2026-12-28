@@ -44,6 +44,7 @@ class PerceptionConfig:
     min_inlier_ratio: float = 0.60
 
     reference_fraction: float = 0.85
+    use_surroundings: bool = False
 
 
 @dataclass
@@ -212,7 +213,8 @@ class HybridPerception:
         corner_result, corner_debug = (
             detect_runway_corners(
                 image,
-                max_saturation=config.max_saturation
+                max_saturation=config.max_saturation,
+                use_surroundings=config.use_surroundings
             )
         )
 

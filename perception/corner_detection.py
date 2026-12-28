@@ -89,7 +89,8 @@ def detect_runway_corners(
     image,
     max_saturation=40,
     min_value=40,
-    min_area_fraction=0.001
+    min_area_fraction=0.001,
+    use_surroundings=False
 ):
     """
     Detect four physical runway corners
@@ -100,11 +101,13 @@ def detect_runway_corners(
         debug: Intermediate images.
     """
 
-    mask, debug = segment_runway(
-        image,
-        max_saturation=max_saturation,
-        min_value=min_value
-    )
+    if use_surroundings:
+        from perception.runway_segmentation import segment_by_surroundings
+        mask, debug = segment_by_surroundings(image)
+    else:
+        mask, debug = segment_runway(
+            image, max_saturation=max_saturation, min_value=min_value
+        )
 
     height, width = image.shape[:2]
 

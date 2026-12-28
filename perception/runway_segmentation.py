@@ -66,3 +66,22 @@ def segment_runway(
     }
 
     return mask, debug
+
+
+def segment_by_surroundings(image: np.ndarray) -> tuple[np.ndarray, dict]:
+    """Find strips less green than flanking vegetation, using image pixels only."""
+    if (not isinstance(image, np.ndarray) or image.dtype != np.uint8
+            or image.ndim != 3 or image.shape[2] != 3 or image.size == 0):
+        raise ValueError("Expected a nonempty BGR image")
+    b, g, r = cv2.split(image.astype(np.float32))
+    index = (2 * g - b - r) / np.maximum(b + g + r, 1)
+    h, w = index.shape
+    margin = max(1, w // 8)
+    left = np.median(index[2 * h // 3:, :margin])
+    right = np.median(index[2 * h // 3:, -margin:])
+    background = min(left, right)
+    # Require vegetation on both sides. Reject blue sky and weak contrast.
+    candidate = (index < 0.72 * background) & (b <= g + 5) & (background > 0.08)
+    raw = candidate.astype(np.uint8) * 255
+    mask = cv2.morphologyEx(raw, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    return mask, {"raw_mask": raw, "mask": mask, "background_index": float(background)}

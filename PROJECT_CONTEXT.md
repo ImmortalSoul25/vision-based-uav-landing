@@ -1,6 +1,6 @@
 # PROJECT_CONTEXT — Vision-Based Autonomous Landing System for Fixed-Wing UAVs
 
-**Handover checkpoint:** Module 12.2 pushed at b484694. Module 12.3A–I evaluated locally, pending review. Original fixed-gain estimator retained as default.
+**Handover checkpoint:** Module 12.3A–I committed at 20f6dc2. Module 12.4 evaluated locally, pending review. Original segmentation and fixed-gain estimator remain defaults. See §22.
 
 ## 0. Instructions for the receiving ChatGPT conversation
 
@@ -253,7 +253,7 @@ Record top-down and side-view trajectories, true and estimated navigation states
 | 12.1H–J | Camera coverage, GPS recovery, bounded retry and kinematic flare alignment | Evaluated in simulation, see §17 |
 | 12.2 | Sensor noise, bias, latency, dropout, asynchronous timing | Published at b484694 |
 | 12.3 | Uncertainty-aware estimation and robust loss/reacquisition | A–I evaluated, see §§19–21 |
-| 12.4 | Different runway/surface types and environmental conditions | Planned |
+| 12.4 | Different runway/surface types and environmental conditions | Controlled synthetic evaluation complete, see §22 |
 | 12.5 | Monte Carlo and robustness evaluation | Planned |
 | 13.1 | Actual recorded aircraft landing videos | Planned; first real-flight-data validation |
 | 13.2 | Detector improvements based on real data | Planned |
@@ -395,3 +395,17 @@ H. Retain original fixed gains as the general default. Neither candidate improve
 simulation/threshold_transition.py computes a predicted crossing offset from signed estimated distance divided by the previous measured forward speed. simulation/closed_loop_approach.py permits one held command at a positive-to-nonpositive crossing consistent with the measured forward motion over a tick of at most 50 ms. No accepted or rejected correction may cause that crossing. The Kalman distance standard deviation must be at most one tick of travel. This provisional condition has no calibrated probability guarantee. The original navigation value stays signed in logs. The controller checks feasibility at the threshold plane and the monitor checks the original navigation state including freshness. A further airborne tick before actual crossing ends guidance. Ground contact takes priority. The simulator alone interpolates the physical threshold for the existing truth-based terminal continuation. This is a simulation timing bridge, with no autonomous real-world handoff implied.
 
 simulation/recovery.py enables the guard by default on monitored filtered missions. Standalone run_approach and historical simulation/evaluate_kalman.py comparisons retain the original policy unless enabled explicitly. Run python -m simulation.evaluate_kalman --case validation --transition for the 18 paired missions under results/threshold_transition. Four retries used the hold, all for one tick. Estimated crossings preceded physical crossing by 3.28 ms (101 crosswind corrected fixed) and 5.41, 7.37 and 4.74 ms (202 reversal fixed, corrected fixed, Kalman). First approach reasons matched all 18 earlier cases. Ground stops increased from 14/18 to 18/18 with ten first-attempt completions and eight retries. These are regression cases selected from known failures, with limited independent validation. tests/test_threshold_transition.py adds eleven cases. Full tests directory: 334 passed in 9.88 s. Next after review: Module 12.4 surface and lighting changes, starting with controlled synthetic appearance changes and auditing range calibration transfer.
+
+## 22. Module 12.4 - Controlled synthetic surface and lighting evaluation
+
+Implemented locally on main after 20f6dc2. Review pending. No physical control.
+
+- simulation/surface_scene.py adds Scene, paint_texture and SurfaceRenderer. The existing simulation/camera_renderer.py now allows a border mode override. Replication extends the ground texture and uninterrupted road. Five known 150 by 15 m strips use marked asphalt and concrete, unmarked tar, straight track lanes and contrasting mown grass. Uniform vegetation and continuous pavement have no threshold. Daylight, reduced exposure, a ground-fixed shadow and synthetic haze are separate conditions. One fixed texture per run.
+- perception/runway_segmentation.py adds segment_by_surroundings. perception/corner_detection.py and perception/hybrid_perception.py select it with PerceptionConfig(use_surroundings=True). The lower third of each outer eighth estimates vegetation using (2G-B-R)/max(B+G+R,1). Require both medians above 0.08, pixel index below 72% of the lower median and B <= G+5. These are synthetic heuristics. Existing corner/pose checks and geometry-only fallback remain. The detector gets images only. The baseline remains the default.
+- simulation/evaluate_surfaces.py compares the same images, reports conditional and shared-view errors and runs separate filtered approaches. Run python -m simulation.evaluate_surfaces and python -m simulation.evaluate_surfaces --loop day in uav-landing. Outputs under ignored results/surfaces/41. Use --report to regenerate pooled.csv and availability.png from measurements.csv. tests/test_surfaces.py adds 19 cases. python -m pytest -q tests passed 353 tests in 17.03 s.
+
+Measured with seed 41, 90 degree camera, seven ranges 7 to 150 m and two poses per range. Baseline / contrast full poses out of 56 each were asphalt 34/48, concrete 48/47, tar 22/45, track 0/48 and grass 0/44. Total 104 vs 232 of 280. Both had zero full poses on 112 negative views. Hazy tar regressed from 11 to 9 of 14. No contrast full pose at 7 m in 40 target views. On 100 shared successes raw range RMSE was 1.257 vs 1.338 m and lateral RMSE 0.150 vs 0.197 m. Offline Module 12.3 correction gave 1.009 vs 0.857 m range RMSE. Across all 232 contrast poses range RMSE fell from 1.461 to 0.907 m. Keep calibration opt-in.
+
+Daylight centered still-air filtered approaches with ideal telemetry, fixed gains, monitoring and transition guard reached threshold on 3/5 baseline and 5/5 contrast strips. Both methods stopped at initialization on both controls. Grass contrast last tracked at 8.04 m, predicting with 0.50 s observation age at final guidance tick. This tests approach only. No flare, touchdown, GPS recovery or flight validation demonstrated here.
+
+Limits include vegetation dependence, simplified materials, known dimensions, correlated images, close-range visibility and a single seed. A contrasting rectangle cannot establish landing-site identity. Next after user review is Module 12.5 Monte Carlo robustness evaluation. Include independent scenes, lighting, offsets, changing winds and imperfect sensors. Track false poses, time without measurements, aborts and threshold outcomes separately. Keep freshness limits and test difficult negatives before considering any default change.
