@@ -1,6 +1,6 @@
 # PROJECT_CONTEXT — Vision-Based Autonomous Landing System for Fixed-Wing UAVs
 
-**Handover checkpoint:** Module 11.4 implemented and locally evaluated. User review and Git publication are pending. December 2026.
+**Handover checkpoint:** Module 11.5 implemented and evaluated.
 
 ## 0. Instructions for the receiving ChatGPT conversation
 
@@ -246,8 +246,8 @@ Record top-down and side-view trajectories, true and estimated navigation states
 |---|---|---|
 | Phase 1 / through 11.2 | Synthetic scenes, CV, pose, dynamics, guidance baseline, camera, hybrid perception, estimator and dynamic evaluation | Implemented baseline; limitations above |
 | 11.3 | Vision-based closed-loop approach simulation; truth/raw/filtered comparison | Implemented, evaluated, and committed |
-| 11.4 | Baseline comparison and failure handling, systematic stress cases | Implemented and locally evaluated, pending user review |
-| 11.5 | Simulated terminal approach and landing phases; distinguish approach, flare, touchdown, ground roll | Planned |
+| 11.4 | Baseline comparison and failure handling, systematic stress cases | Implemented, evaluated, and committed |
+| 11.5 | Simulated terminal approach and landing phases; distinguish approach, flare, touchdown, ground roll | Implemented and locally evaluated, pending user review |
 | 12.1 | Wind and gust modeling | Planned |
 | 12.2 | Sensor noise, bias, latency, dropout, asynchronous timing | Planned |
 | 12.3 | Uncertainty-aware estimation and robust loss/reacquisition | Planned |
@@ -310,3 +310,17 @@ Both centered and combined completed all six cases with truth. Filtered vision m
 Both filtered runs rejected the +8 m outlier and corrected on the next clean frame at 3.10 s. In centered, raw commanded −17.22° bank on the outlier frame and filtered commanded +0.04°. Both filtered runs accepted the +1.2 m bias. At that tick, the filtered cross-track input error versus truth was +0.41 m centered and +0.37 m combined. The centered filtered bank changed from +0.02° in the nominal run to −0.88° in the biased run at the same tick. These cases show why consistency with the predicted state cannot establish visual correctness. A persistent or correlated false pose, realistic telemetry, and recovery after a stop remain unevaluated.
 
 After review, Module 11.5 starts with defining simulated terminal approach phase transitions and measurable flare and touchdown outputs. No real command or flight qualification follows from these experiments.
+
+## 14. Module 11.5 simulated terminal landing
+
+Module 11.4 was committed at `12e3edf` on `main`, tracking `origin/main`. Module 11.5 adds a separate simulation reference through ground stop. The original Module 11.3 and 11.4 approach runners retain their threshold endpoint and their sensing rules.
+
+- `simulation/terminal_landing.py` implements `run_terminal_landing`. It takes the completed approach, interpolates its threshold event using the adjacent samples and wrapped yaw, and starts the existing RK4 aircraft model at the threshold. Terminal descent uses a 15 m/s and −5° target. The first dynamics tick at or below 0.8 m starts flare, commanding 12 m/s and −2°. Both airborne phases command zero bank. Terminal uses true simulated altitude. There is no terminal vision or heading-hold controller.
+- At a zero-height crossing, the airborne state and time are interpolated within the step. Touchdown is classified separately from approach criteria and rollout. The runway footprint, sink rate (1.2 m/s default limit), heading and bank (5° defaults) are checked at contact. Valid contact starts a fixed-heading ground model with initial speed equal to the still-air horizontal speed at contact and 2 m/s² constant deceleration. The model solves for the first runway boundary along the rollout heading and records a stop or an exit at the corresponding event time. Rejected handoffs, airborne timeouts, outside-runway contact, and touchdown limits have separate outcomes. Prior threshold criteria remain a diagnostic, so a high crossing can still start the terminal model.
+- `simulation/evaluate_terminal_landing.py` exports approach and terminal CSVs, summaries, and phase plots to ignored `results/terminal_landing/<case>/<scenario>/`. It supports all seven existing scenarios, a 40 m runway, a 0.1 m late-flare trigger, and a separate 0.2 m/s sink-limit experiment. `tests/test_terminal_landing.py` adds 16 test cases covering handoff and contact events, rollout distance and edge exits, invalid inputs, and phase failures. `python -m pytest -q tests` in `uav-landing` reported **254 passed in 6.54 s**.
+
+All seven nominal truth-guided cases stopped on the 150 × 15 m simulated runway. Touchdown positions were 20.25–32.25 m past the threshold, sink rates were 0.726–0.783 m/s, and final positions were 67.55–79.93 m past the threshold. Centered touched down at 26.42 m with 0.747 m/s sink and stopped at 73.59 m. Combined touched down at 30.25 m with 0.773 m/s sink and stopped at 77.79 m. `too_high` still failed the original threshold-height criterion, then touched down and stopped farthest along the runway.
+
+In centered, the 40 m runway kept the same touchdown but ended the rollout at 40.00 m with 11.59 m/s remaining. Lowering the flare trigger to 0.1 m produced contact at 23.92 m with 1.254 m/s sink and failed the original 1.2 m/s touchdown limit. Lowering only the acceptance limit to 0.2 m/s also rejected the nominal contact, as expected.
+
+The model is still-air, truth-based and point-mass. It does not model stall, lift changes in ground effect, landing gear contact dynamics, bounce, tire forces, steering, or an aircraft-specific braking envelope. The sampled flare trigger and the linear contact interpolation are numerical approximations. All values are simulation parameters. After review, the next step is Module 12.1: define runway-frame wind and gust inputs, distinguish ground-relative velocity from air-relative velocity, and run a reproducible still-air and wind comparison.
