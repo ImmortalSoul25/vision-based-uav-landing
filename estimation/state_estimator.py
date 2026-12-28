@@ -173,7 +173,7 @@ class StateEstimator:
 
         return self.state
 
-    def predict(self, motion, dt):
+    def predict(self, motion, dt, *, ground_velocity=None):
 
         if not np.isfinite(dt) or dt <= 0:
             raise ValueError("dt must be positive")
@@ -208,6 +208,11 @@ class StateEstimator:
             yaw_rate
         ])
 
+        if ground_velocity is not None:
+            forward, right = ground_velocity
+            if not np.isfinite([forward, right]).all():
+                raise ValueError("Nonfinite ground velocity")
+            derivatives[:2] = (-forward, right)
         self._state += derivatives * dt
 
         self._state[3] = wrap_angle(

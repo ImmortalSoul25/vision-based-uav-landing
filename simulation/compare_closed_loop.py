@@ -27,7 +27,7 @@ def _write_csv(path: Path, rows: list[dict]) -> None:
 
 
 def _sample_row(sample: ApproachSample) -> dict:
-    nested = {"truth", "navigation", "raw_pose", "command"}
+    nested = {"truth", "navigation", "raw_pose", "command", "velocity"}
     row = {
         field.name: getattr(sample, field.name)
         for field in fields(sample) if field.name not in nested

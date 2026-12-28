@@ -7,6 +7,7 @@ import math
 
 from dynamics.aircraft_state import AircraftCommand, AircraftConfig, AircraftState
 from dynamics.fixed_wing import FixedWingAircraft, wrap_angle
+from dynamics.wind import WindProfile
 from simulation.closed_loop_approach import ApproachRun, Termination
 from simulation.runway_world import RunwayWorld
 
@@ -42,6 +43,11 @@ class LandingConfig:
     max_touchdown_heading_deg: float = 5.0
     max_touchdown_bank_deg: float = 5.0
     max_airborne_time_s: float = 20.0
+    # Optional kinematic model, with no lateral force or rudder dynamics.
+    align_in_flare: bool = False
+    max_slip_deg: float = 15.0
+    slip_tau_s: float = 0.35
+    max_side_speed_mps: float = 0.8
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,9 @@ class LandingSample:
     gamma_deg: float | None
     command_speed_mps: float | None = None
     command_gamma_deg: float | None = None
+    track_deg: float | None = None
+    sideslip_deg: float = 0.0
+    side_speed_mps: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -97,14 +106,21 @@ def _threshold_handoff(approach: ApproachRun) -> tuple[float, AircraftState] | N
 
 def _air_sample(
     time_s: float, phase: LandingPhase, state: AircraftState, command: AircraftCommand | None,
+    wind: WindProfile,
+    slip_deg: float = 0.0,
 ) -> LandingSample:
+    speed, track = wind.ground_motion(state, time_s)
+    # The original dynamics propagate air course. Body yaw = course - sideslip.
+    body = (state.yaw_deg - slip_deg + 180) % 360 - 180
+    side_speed = speed * math.sin(math.radians(track - body)) if speed else 0.0
     return LandingSample(
         time_s, phase, -state.distance_m, state.cross_track_m, state.altitude_m,
-        state.airspeed_mps, state.airspeed_mps * math.cos(state.gamma_rad),
-        state.airspeed_mps * math.sin(state.gamma_rad), state.yaw_deg,
+        state.airspeed_mps, speed,
+        state.airspeed_mps * math.sin(state.gamma_rad), body,
         state.roll_deg, state.gamma_deg,
         command.airspeed_mps if command is not None else None,
         command.gamma_deg if command is not None else None,
+        track, slip_deg, side_speed,
     )
 
 
@@ -114,7 +130,7 @@ def _inside(x: float, y: float, runway: RunwayWorld) -> bool:
 
 def _boundary_distance(contact: LandingSample, runway: RunwayWorld) -> float:
     """Ray distance along touchdown ground track to the first runway edge."""
-    heading = math.radians(contact.yaw_deg)
+    heading = math.radians(contact.track_deg)
     distances = []
     for position, direction, lower, upper in (
         (contact.along_runway_m, math.cos(heading), 0, runway.length),
@@ -143,7 +159,7 @@ def _rollout(
         2 * boundary / (speed + math.sqrt(max(0, speed ** 2 - 2 * decel * boundary)))
         if exits else speed / decel
     )
-    heading = math.radians(contact.yaw_deg)
+    heading = math.radians(contact.track_deg)
     times = [tick * dt for tick in range(1, math.ceil(duration / dt))] + [duration]
     for elapsed in times:
         distance = speed * elapsed - 0.5 * decel * elapsed ** 2
@@ -152,6 +168,8 @@ def _rollout(
             contact.along_runway_m + distance * math.cos(heading),
             contact.cross_track_m + distance * math.sin(heading),
             0.0, None, max(0.0, speed - decel * elapsed), 0.0, contact.yaw_deg, None, None,
+            track_deg=contact.track_deg if exits or elapsed < duration else None,
+            side_speed_mps=contact.side_speed_mps * max(0, 1 - elapsed / duration) if duration else contact.side_speed_mps,
         ))
     outcome = LandingOutcome.RUNWAY_EXIT if exits else LandingOutcome.STOPPED_ON_RUNWAY
     return LandingRun(samples, outcome, outcome.value, contact)
@@ -177,6 +195,7 @@ def run_terminal_landing(
         config.flare_height_m, config.rollout_deceleration_mps2, config.max_airborne_time_s,
         config.max_touchdown_sink_mps, config.max_touchdown_heading_deg,
         config.max_touchdown_bank_deg,
+        config.max_slip_deg, config.slip_tau_s, config.max_side_speed_mps,
     ) <= 0:
         raise ValueError("Flare height, deceleration, time and touchdown limits must be positive")
 
@@ -191,8 +210,10 @@ def run_terminal_landing(
     ):
         return LandingRun([], LandingOutcome.INVALID_HANDOFF, "Threshold state outside terminal envelope")
 
-    aircraft = FixedWingAircraft(state=state, config=aircraft_config)
+    aircraft = FixedWingAircraft(state=state, config=aircraft_config, wind=approach.wind)
+    aircraft.time = start_time
     phase = LandingPhase.TERMINAL
+    slip = 0.0
     samples = []
     max_steps = math.ceil(config.max_airborne_time_s / dt)
     for tick in range(max_steps):
@@ -206,15 +227,19 @@ def run_terminal_landing(
         else:
             command = AircraftCommand(config.terminal_speed_mps, 0.0, config.terminal_gamma_deg)
         command = aircraft.limit_command(command)
-        samples.append(_air_sample(start_time + elapsed, phase, state, command))
+        samples.append(_air_sample(start_time + elapsed, phase, state, command, approach.wind, slip))
         after = aircraft.step(command, dt=interval, method="rk4")
+        fraction = state.altitude_m / (state.altitude_m - after.altitude_m) if after.altitude_m <= 0 else 1.0
+        if config.align_in_flare and phase is LandingPhase.FLARE:
+            target = max(-config.max_slip_deg, min(config.max_slip_deg, state.yaw_deg))
+            slip += (target - slip) * (1 - math.exp(-fraction * interval / config.slip_tau_s))
         if after.altitude_m > 0:
             continue
-        fraction = state.altitude_m / (state.altitude_m - after.altitude_m)
         contact_state = _interpolate(state, after, fraction)
         contact_state.altitude_m = 0.0
         contact = _air_sample(
             start_time + elapsed + fraction * interval, LandingPhase.TOUCHDOWN, contact_state, None,
+            approach.wind, slip,
         )
         samples.append(contact)
         if not _inside(contact.along_runway_m, contact.cross_track_m, runway):
@@ -226,11 +251,13 @@ def run_terminal_landing(
                 ("bank", abs(contact.roll_deg), config.max_touchdown_bank_deg),
             ) if value > limit
         ]
+        if config.align_in_flare and abs(contact.side_speed_mps) > config.max_side_speed_mps:
+            exceeded.append("side speed")
         if exceeded:
             return LandingRun(
                 samples, LandingOutcome.TOUCHDOWN_LIMIT_EXCEEDED, ", ".join(exceeded), contact,
             )
         return _rollout(samples, contact, runway, config, dt)
 
-    samples.append(_air_sample(start_time + config.max_airborne_time_s, phase, aircraft.state, None))
+    samples.append(_air_sample(start_time + config.max_airborne_time_s, phase, aircraft.state, None, approach.wind, slip))
     return LandingRun(samples, LandingOutcome.AIRBORNE_TIMEOUT, "Airborne time limit reached")

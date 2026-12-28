@@ -1,4 +1,5 @@
 import numpy as np
+from dynamics.wind import WindProfile
 
 from dynamics.aircraft_state import (
     AircraftState,
@@ -14,7 +15,8 @@ def wrap_angle(angle):
 
 class FixedWingAircraft:
 
-    def __init__(self, state=None, config=None):
+    def __init__(self, state=None, config=None, *, wind: WindProfile = WindProfile()):
+        self.wind = wind
 
         self.state = (
             state if state is not None
@@ -105,7 +107,7 @@ class FixedWingAircraft:
             gamma_deg=float(gamma)
         )
 
-    def derivatives(self, vector, command):
+    def derivatives(self, vector, command, time_s=None):
 
         c = self.config
 
@@ -132,6 +134,9 @@ class FixedWingAircraft:
             V * np.cos(gamma) * np.sin(psi)
         )
 
+        along, right = self.wind.at(self.time if time_s is None else time_s)
+        d_dot -= along
+        e_dot += right
         h_dot = V * np.sin(gamma)
 
         # Airspeed response
@@ -203,17 +208,17 @@ class FixedWingAircraft:
 
             k2 = self.derivatives(
                 x + 0.5 * dt * k1,
-                command
+                command, self.time + dt / 2
             )
 
             k3 = self.derivatives(
                 x + 0.5 * dt * k2,
-                command
+                command, self.time + dt / 2
             )
 
             k4 = self.derivatives(
                 x + dt * k3,
-                command
+                command, self.time + dt
             )
 
             x_next = x + (

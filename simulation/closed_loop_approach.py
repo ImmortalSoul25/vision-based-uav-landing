@@ -11,11 +11,13 @@ import numpy as np
 from camera.onboard_camera import OnboardCamera
 from dynamics.aircraft_state import AircraftCommand, AircraftConfig, AircraftState
 from dynamics.fixed_wing import FixedWingAircraft
+from dynamics.wind import WindProfile
 from estimation.state_estimator import (
     EstimatorConfig, EstimatorStatus, NavigationState, StateEstimator,
 )
 from guidance.controller import ApproachController, GuidanceConfig, GuidanceMeasurement
 from guidance.test_guidance import SCENARIOS
+from guidance.wind_guidance import InfeasiblePath, VelocityMeasurement, wind_command
 from perception.hybrid_perception import (
     HybridPerception, PerceptionConfig, PerceptionMode, PerceptionResult, validate_pose,
 )
@@ -32,6 +34,8 @@ class NavigationMode(str, Enum):
 
 
 class Termination(str, Enum):
+    GO_AROUND = "GO_AROUND"
+    INFEASIBLE_PATH = "INFEASIBLE_PATH"
     THRESHOLD_REACHED = "THRESHOLD_REACHED"
     GROUND_CONTACT = "GROUND_CONTACT"
     TIMEOUT = "TIMEOUT"
@@ -58,6 +62,7 @@ class ApproachSample:
     perception_ms: float | None = None
     estimation_ms: float | None = None
     measurement_fault: str = ""
+    velocity: VelocityMeasurement | None = None
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,7 @@ class ApproachRun:
     samples: list[ApproachSample]
     termination: Termination
     reason: str
+    wind: WindProfile = WindProfile()
 
 
 def scenario_state(name: str) -> AircraftState:
@@ -91,6 +97,10 @@ def run_approach(
     *,
     guidance_config: GuidanceConfig | None = None,
     aircraft_config: AircraftConfig | None = None,
+    wind: WindProfile = WindProfile(),
+    compensate_wind: bool = False,
+    start_s: float = 0.0,
+    monitor: Callable[[NavigationState, VelocityMeasurement, float | None], str | None] | None = None,
     estimator_config: EstimatorConfig | None = None,
     renderer: OnboardRunwayRenderer | None = None,
     process_image: Callable[[np.ndarray], tuple[PerceptionResult, dict]] | None = None,
@@ -111,6 +121,10 @@ def run_approach(
     result and returns the delivered result and a fault label.
     """
     mode = NavigationMode(mode)
+    if not math.isfinite(start_s) or start_s < 0:
+        raise ValueError("Invalid start time")
+    if monitor is not None and not compensate_wind:
+        raise ValueError("Stability monitor requires velocity measurements")
     if not math.isfinite(dt) or dt <= 0:
         raise ValueError("dt must be finite and positive")
     if not math.isfinite(max_time) or max_time <= 0:
@@ -124,7 +138,9 @@ def run_approach(
 
     aircraft = FixedWingAircraft(
         AircraftState.from_vector(initial_state.to_vector()), aircraft_config,
+        wind=wind,
     )
+    aircraft.time = start_s
     controller = ApproachController(guidance_config)
     estimator = (
         StateEstimator(estimator_config) if mode is NavigationMode.FILTERED_VISION else None
@@ -145,10 +161,11 @@ def run_approach(
     held_pose = None
     last_observation_time = None
     previous_telemetry = None
+    previous_ground = None
     # Use full integration steps only, without stepping past the time limit.
     step_limit = math.floor(max_time / dt + 1e-12)
     for tick in range(step_limit + 1):
-        time_s = tick * dt
+        time_s = start_s + tick * dt
         state = aircraft.state
         if state.altitude_m <= 0:
             end = Termination.GROUND_CONTACT
@@ -160,7 +177,7 @@ def run_approach(
             end = None
         if end is not None:
             samples.append(ApproachSample(time_s, state, None))
-            return ApproachRun(samples, end, end.value)
+            return ApproachRun(samples, end, end.value, wind)
 
         camera_due = camera is not None and tick % camera_stride == 0
         raw_pose = None
@@ -173,11 +190,18 @@ def run_approach(
                 reason = "Simulated camera outage"
             else:
                 start = perf_counter()
-                image = camera.capture(state)
-                rendered = perf_counter()
-                result, _ = process_image(image)
-                render_ms = (rendered - start) * 1000
-                perception_ms = (perf_counter() - rendered) * 1000
+                try:
+                    image = camera.capture(state)
+                except ValueError as error:
+                    if str(error) != "Runway crosses camera near plane":
+                        raise
+                    # The planar renderer cannot produce a frame in this geometry.
+                    result = PerceptionResult(PerceptionMode.LOST, reason=str(error))
+                else:
+                    rendered = perf_counter()
+                    result, _ = process_image(image)
+                    render_ms = (rendered - start) * 1000
+                    perception_ms = (perf_counter() - rendered) * 1000
                 if measurement_fault is not None:
                     result, fault = measurement_fault(tick // camera_stride, result)
                 reason = result.reason
@@ -189,6 +213,15 @@ def run_approach(
                         reason = "Invalid metric pose"
             held_pose = raw_pose
 
+        velocity = None
+        if compensate_wind:
+            # Ideal GPS-like velocity sensor in runway coordinates.
+            speed, track = wind.ground_motion(state, time_s)
+            angle = math.radians(track) if speed else 0.0
+            velocity = VelocityMeasurement(
+                speed * math.cos(angle), speed * math.sin(angle),
+                state.airspeed_mps, state.gamma_rad,
+            )
         correction = None
         estimation_ms = None
         if estimator is not None:
@@ -198,8 +231,11 @@ def run_approach(
                 interval = time_s - previous_telemetry["time"]
                 estimator.predict(
                     create_motion_measurement(previous_telemetry, telemetry), interval,
+                    ground_velocity=previous_ground,
                 )
             previous_telemetry = telemetry
+            if velocity is not None:
+                previous_ground = (velocity.forward, velocity.right)
             expired = (
                 last_observation_time is not None
                 and time_s - last_observation_time > estimator.config.max_prediction_time + 1e-12
@@ -237,19 +273,31 @@ def run_approach(
             stop = Termination.INVALID_NAVIGATION
             stop_reason = "Navigation state outside guidance domain"
         else:
-            command, _ = controller.compute_command(GuidanceMeasurement(
+            measurement = GuidanceMeasurement(
                 nav.distance, nav.cross_track, nav.altitude, math.degrees(nav.yaw),
-            ))
+            )
+            if velocity is None:
+                command, _ = controller.compute_command(measurement)
+            else:
+                try:
+                    command = wind_command(controller, measurement, velocity)
+                except InfeasiblePath as error:
+                    stop = Termination.INFEASIBLE_PATH
+                    stop_reason = str(error)
 
+        if monitor is not None and command is not None:
+            decision = monitor(nav, velocity, age)
+            if decision:
+                stop, stop_reason, command = Termination.GO_AROUND, decision, None
         samples.append(ApproachSample(
             time_s, state, command, nav, raw_pose, camera_due,
             result.mode if result is not None else None, reason, reprojection,
             estimator.status if estimator is not None else None, age, correction,
             estimator.last_rejection_reason if correction is False else None,
-            render_ms, perception_ms, estimation_ms, fault,
+            render_ms, perception_ms, estimation_ms, fault, velocity,
         ))
         if stop is not None:
-            return ApproachRun(samples, stop, stop_reason)
+            return ApproachRun(samples, stop, stop_reason, wind)
         aircraft.step(command, dt=dt, method="rk4")
 
     raise RuntimeError("Approach ended without a termination record")
