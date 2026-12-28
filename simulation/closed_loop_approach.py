@@ -25,6 +25,7 @@ from simulation.evaluate_dynamic_estimation import (
     create_motion_measurement, perception_to_measurement,
 )
 from simulation.onboard_renderer import OnboardRunwayRenderer
+from simulation.sensors import SensorSuite, SensorUnavailable
 
 
 class NavigationMode(str, Enum):
@@ -99,6 +100,7 @@ def run_approach(
     aircraft_config: AircraftConfig | None = None,
     wind: WindProfile = WindProfile(),
     compensate_wind: bool = False,
+    sensors: SensorSuite | None = None,
     start_s: float = 0.0,
     monitor: Callable[[NavigationState, VelocityMeasurement, float | None], str | None] | None = None,
     estimator_config: EstimatorConfig | None = None,
@@ -121,6 +123,10 @@ def run_approach(
     result and returns the delivered result and a fault label.
     """
     mode = NavigationMode(mode)
+    if sensors is not None:
+        if mode is not NavigationMode.FILTERED_VISION or not compensate_wind:
+            raise ValueError("Sensor trials require compensated filtered vision")
+        sensors.begin_approach()
     if not math.isfinite(start_s) or start_s < 0:
         raise ValueError("Invalid start time")
     if monitor is not None and not compensate_wind:
@@ -162,6 +168,7 @@ def run_approach(
     last_observation_time = None
     previous_telemetry = None
     previous_ground = None
+    previous_motion = None
     # Use full integration steps only, without stepping past the time limit.
     step_limit = math.floor(max_time / dt + 1e-12)
     for tick in range(step_limit + 1):
@@ -214,7 +221,16 @@ def run_approach(
             held_pose = raw_pose
 
         velocity = None
-        if compensate_wind:
+        delivered, stamp = raw_pose, time_s
+        if sensors is not None:
+            try:
+                velocity, motion, delivered, stamp = sensors.observe(
+                    state, wind, time_s, raw_pose, dt, aircraft.config.gravity,
+                )
+            except SensorUnavailable as error:
+                samples.append(ApproachSample(time_s, state, None, camera_due=camera_due))
+                return ApproachRun(samples, Termination.NAVIGATION_UNAVAILABLE, str(error), wind)
+        elif compensate_wind:
             # Ideal GPS-like velocity sensor in runway coordinates.
             speed, track = wind.ground_motion(state, time_s)
             angle = math.radians(track) if speed else 0.0
@@ -226,24 +242,30 @@ def run_approach(
         estimation_ms = None
         if estimator is not None:
             start = perf_counter()
-            telemetry = _telemetry_row(state, time_s)
-            if previous_telemetry is not None:
-                interval = time_s - previous_telemetry["time"]
-                estimator.predict(
-                    create_motion_measurement(previous_telemetry, telemetry), interval,
-                    ground_velocity=previous_ground,
-                )
-            previous_telemetry = telemetry
+            if sensors is not None:
+                if previous_motion is not None:
+                    estimator.predict(previous_motion, dt, ground_velocity=previous_ground)
+                previous_motion = motion
+            else:
+                telemetry = _telemetry_row(state, time_s)
+                if previous_telemetry is not None:
+                    interval = time_s - previous_telemetry["time"]
+                    estimator.predict(
+                        create_motion_measurement(previous_telemetry, telemetry), interval,
+                        ground_velocity=previous_ground,
+                    )
+                previous_telemetry = telemetry
             if velocity is not None:
                 previous_ground = (velocity.forward, velocity.right)
             expired = (
                 last_observation_time is not None
                 and time_s - last_observation_time > estimator.config.max_prediction_time + 1e-12
             )
-            if raw_pose is not None and not expired:
-                correction = estimator.correct(raw_pose)
+            if delivered is not None and not expired and time_s - stamp <= estimator.config.max_prediction_time + 1e-12:
+                correction = estimator.correct(delivered)
                 if correction:
-                    last_observation_time = time_s
+                    last_observation_time = stamp
+                    estimator.time_since_update = time_s - stamp
             age = None if last_observation_time is None else time_s - last_observation_time
             nav = estimator.state
             # Enforce both the estimator status and the timestamp-based age limit.

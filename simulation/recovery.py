@@ -11,6 +11,7 @@ from estimation.state_estimator import NavigationState
 from guidance.wind_guidance import VelocityMeasurement
 from simulation.closed_loop_approach import ApproachRun, Termination, run_approach, scenario_state
 from simulation.evaluate_visibility import camera_renderer
+from simulation.sensors import SensorSuite
 from simulation.terminal_landing import LandingConfig, LandingRun, run_terminal_landing
 
 
@@ -70,7 +71,7 @@ class GPSFix:
 
 
 def fly_circuit(mission: Mission, config: RecoveryConfig,
-                gps_available: Callable[[float], bool]) -> tuple[AircraftState, float] | None:
+                gps_available: Callable[[float], bool], sensors: SensorSuite | None = None) -> tuple[AircraftState, float] | None:
     """Fly from the abort state through climb, rectangle and final intercept."""
     approach = mission.attempts[-1]
     last = approach.samples[-1]
@@ -86,7 +87,17 @@ def fly_circuit(mission: Mission, config: RecoveryConfig,
         if state.altitude_m <= 0:
             mission.outcome = "GROUND_CONTACT"
             return None
-        fix = GPSFix.simulate(state, approach.wind, aircraft.time) if gps_available(aircraft.time) else None
+        fix = None
+        stamp = aircraft.time
+        if gps_available(aircraft.time):
+            if sensors is None:
+                fix = GPSFix.simulate(state, approach.wind, aircraft.time)
+            else:
+                reading = sensors.gps_fix(state, approach.wind, aircraft.time)
+                if reading:
+                    stamp, (position, ground) = reading
+                    if math.hypot(*ground) > 1e-6:
+                        fix = GPSFix(*position, math.atan2(ground[1], ground[0]))
         if fix is None:
             mission.outcome = "GPS_UNAVAILABLE"
             return None
@@ -108,7 +119,7 @@ def fly_circuit(mission: Mission, config: RecoveryConfig,
         bank = max(-25, min(25, 1.5 * error))
         gamma = max(-5, min(7, 2 * (config.height_m - fix.height)))
         mission.recovery.append(dict(
-            attempt=len(mission.attempts), time_s=aircraft.time, phase=phase,
+            attempt=len(mission.attempts), time_s=aircraft.time, phase=phase, gps_s=stamp,
             along_m=fix.x, cross_m=fix.y, height_m=fix.height, bank_deg=bank, gamma_deg=gamma,
         ))
         aircraft.step(AircraftCommand(15, bank, gamma), dt)
@@ -117,6 +128,7 @@ def fly_circuit(mission: Mission, config: RecoveryConfig,
 
 
 def simulate_mission(wind: WindProfile, *, config: RecoveryConfig = RecoveryConfig(),
+                     sensors: SensorSuite | None = None,
                      mode: str = "filtered_vision", fov_deg: float = 90,
                      outage: tuple[float, float] | None = None,
                      gps_available: Callable[[float], bool] = lambda time_s: True) -> Mission:
@@ -125,7 +137,7 @@ def simulate_mission(wind: WindProfile, *, config: RecoveryConfig = RecoveryConf
     state, start = scenario_state("centered"), 0.0
     while True:
         run = run_approach(state, mode, wind=wind, compensate_wind=True, start_s=start,
-                           monitor=config.monitor, renderer=camera_renderer(fov_deg), outage=outage)
+                           monitor=config.monitor, renderer=camera_renderer(fov_deg), outage=outage, sensors=sensors)
         mission.attempts.append(run)
         if run.termination is Termination.THRESHOLD_REACHED:
             mission.terminal = run_terminal_landing(run, config=LandingConfig(align_in_flare=True))
@@ -135,7 +147,7 @@ def simulate_mission(wind: WindProfile, *, config: RecoveryConfig = RecoveryConf
                                     Termination.INVALID_NAVIGATION):
             mission.outcome = run.termination.value
             return mission
-        reentry = fly_circuit(mission, config, gps_available)
+        reentry = fly_circuit(mission, config, gps_available, sensors)
         if reentry is None:
             return mission
         if len(mission.attempts) > config.max_retries:

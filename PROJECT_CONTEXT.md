@@ -1,6 +1,6 @@
 # PROJECT_CONTEXT — Vision-Based Autonomous Landing System for Fixed-Wing UAVs
 
-**Handover checkpoint:** Module 11.5 published at a18a6d7. Module 12.1 through H–J simulated and evaluated locally, pending review and publication.
+**Handover checkpoint:** Module 12.1 committed at 59236c5. Module 12.2 evaluated locally, awaiting review.
 
 ## 0. Instructions for the receiving ChatGPT conversation
 
@@ -251,7 +251,7 @@ Record top-down and side-view trajectories, true and estimated navigation states
 | 12.1 | Wind and gust modeling | Implemented and evaluated, pending review |
 | 12.1A–G | Measured velocity, wind compensation, prediction, paired evaluation and terminal feasibility | Simulation implementation evaluated, see §16 |
 | 12.1H–J | Camera coverage, GPS recovery, bounded retry and kinematic flare alignment | Evaluated in simulation, see §17 |
-| 12.2 | Sensor noise, bias, latency, dropout, asynchronous timing | Planned |
+| 12.2 | Sensor noise, bias, latency, dropout, asynchronous timing | Simulation implemented and evaluated, see §18 |
 | 12.3 | Uncertainty-aware estimation and robust loss/reacquisition | Planned |
 | 12.4 | Different runway/surface types and environmental conditions | Planned |
 | 12.5 | Monte Carlo and robustness evaluation | Planned |
@@ -365,3 +365,13 @@ J. simulation/terminal_landing.py optionally separates body yaw from air course 
 simulation/evaluate_recovery.py runs eight filtered trials at 90°. Calm and crosswind reached simulated ground stop on attempt one. In crosswind the modeled contact yaw changed from −11.62° to −1.31°, with 0.533 m/s side speed. A late shift aborted at 9.10 s and retried at 107.40 s. Camera loss from 4–7 s aborted at 4.85 s and retried at 102.95 s. Both second attempts reached simulated ground stop. Persistent loss ended after two attempts and a final circuit. Circuit-only ended after one approach. Injected GPS loss during recovery stopped with GPS_UNAVAILABLE. The 16 m/s crosswind produced INFEASIBLE_PATH. Logs and plots are in results/visibility and results/recovery. tests/test_recovery.py added eleven cases. Full tests directory: 292 passed in 8.95 s.
 
 Next after review: Module 12.2, sensor noise, bias, latency and availability, including GPS quality through the handoff. Preserve the simulation-only validation gates and the open need for a coupled aerodynamic terminal model.
+
+## 18. Module 12.2 sensor timing and errors
+
+Module 12.1 through J was committed as 59236c5. The pre-existing requirements.txt edit remains separate. The ideal experiment path is preserved. simulation/sensors.py provides Channel, Stream, SensorConfig and a seeded mission-level SensorSuite. simulation/closed_loop_approach.py accepts a suite for compensated filtered guidance and simulation/recovery.py passes the same GPS history through handoff, recovery and retry. A repeated request on the same tick reuses the fix. Tests in tests/test_sensors.py cover timing, repeatability, invalid inputs, stale GPS, motion compensation and capture age. Full tests directory: 303 passed in 9.18 s.
+
+The 20 Hz tick grid models integer sampling strides and delivery delays, independent seeded random drops and absolute outage windows. First available-at-start samples bypass latency on tick zero. Air, motion and camera channels restart on approach re-entry. GPS continues through the circuit. Ground velocity drives horizontal prediction. Noisy flight-path angle and coordinated yaw rate drive vertical and angular prediction. A delayed pose receives the integrated measured displacement since capture before correction. Its freshness clock uses capture time. The raw pose CSV fields refer to capture. Join telemetry.csv on time_s for the delivered pose stamp and sensor stamps. Stale motion channels stop guidance and invoke the existing recovery policy. The truth terminal model still begins at threshold.
+
+simulation/evaluate_sensors.py compares six calm cases at seed 42 with a 90° camera. Timing settings are GPS 5 Hz with 100 ms delay, airspeed 10 Hz with 50 ms delay, motion 20 Hz and camera 10 Hz with 100 ms processing delay. Noise standard deviations are GPS position 0.5 m, velocity 0.15 m/s per axis, airspeed 0.2 m/s with +0.5 m/s bias, gamma 0.3° and yaw rate 0.4°/s. These are exploratory settings. First-attempt commanded-tick distance RMSE was 1.523 m ideal, 1.690 m timed, 1.568 m noisy. All three reached threshold at 10.05 s. Outages from 4 to 7 s triggered aborts at 4.85 s camera and 4.35 s airspeed, both followed by successful simulated retries. GPS loss halted at 4.25 s because recovery also lacked fresh GPS. Noisy crosswind reached threshold at 10.30 s. Reversal and late shift triggered track aborts at 9.05 and 9.30 s and completed on retry. Results under results/sensors/<wind>/<seed>/<case>. Commands: python -m simulation.evaluate_sensors and python -m simulation.evaluate_sensors --case noisy --wind reversal.
+
+Single-seed trials cannot establish reliability. Limitations include tick quantization, fixed delays, simple Gaussian noise, instantaneous initial synchronization, idealized motion sensing, no full attitude or IMU error model, and ideal terminal feedback. Next after review is 12.3 uncertainty-aware estimation and reacquisition, retaining the stale GPS and visual age tests.
