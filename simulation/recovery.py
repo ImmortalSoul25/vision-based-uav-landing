@@ -8,6 +8,7 @@ from dynamics.aircraft_state import AircraftCommand, AircraftState
 from dynamics.fixed_wing import FixedWingAircraft, wrap_angle
 from dynamics.wind import WindProfile
 from estimation.state_estimator import NavigationState
+from estimation.kalman_estimator import KalmanConfig
 from guidance.wind_guidance import VelocityMeasurement
 from simulation.closed_loop_approach import ApproachRun, Termination, run_approach, scenario_state
 from simulation.evaluate_visibility import camera_renderer
@@ -129,6 +130,9 @@ def fly_circuit(mission: Mission, config: RecoveryConfig,
 
 def simulate_mission(wind: WindProfile, *, config: RecoveryConfig = RecoveryConfig(),
                      sensors: SensorSuite | None = None,
+                     kalman: KalmanConfig | None = None,
+                     calibrate_distance: bool = False,
+                     transition_guard: bool = True,
                      mode: str = "filtered_vision", fov_deg: float = 90,
                      outage: tuple[float, float] | None = None,
                      gps_available: Callable[[float], bool] = lambda time_s: True) -> Mission:
@@ -137,7 +141,9 @@ def simulate_mission(wind: WindProfile, *, config: RecoveryConfig = RecoveryConf
     state, start = scenario_state("centered"), 0.0
     while True:
         run = run_approach(state, mode, wind=wind, compensate_wind=True, start_s=start,
-                           monitor=config.monitor, renderer=camera_renderer(fov_deg), outage=outage, sensors=sensors)
+                           monitor=config.monitor, renderer=camera_renderer(fov_deg), outage=outage,
+                           sensors=sensors, kalman=kalman, calibrate_distance=calibrate_distance,
+                           transition_guard=transition_guard and mode == "filtered_vision")
         mission.attempts.append(run)
         if run.termination is Termination.THRESHOLD_REACHED:
             mission.terminal = run_terminal_landing(run, config=LandingConfig(align_in_flare=True))

@@ -1,6 +1,6 @@
 """Run the existing approach controller against simulated navigation sources."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 import math
 from time import perf_counter
@@ -12,6 +12,8 @@ from camera.onboard_camera import OnboardCamera
 from dynamics.aircraft_state import AircraftCommand, AircraftConfig, AircraftState
 from dynamics.fixed_wing import FixedWingAircraft
 from dynamics.wind import WindProfile
+from estimation.kalman_estimator import KalmanConfig, KalmanEstimator
+from estimation.range_calibration import correct_distance
 from estimation.state_estimator import (
     EstimatorConfig, EstimatorStatus, NavigationState, StateEstimator,
 )
@@ -26,6 +28,7 @@ from simulation.evaluate_dynamic_estimation import (
 )
 from simulation.onboard_renderer import OnboardRunwayRenderer
 from simulation.sensors import SensorSuite, SensorUnavailable
+from simulation.threshold_transition import crossing_offset
 
 
 class NavigationMode(str, Enum):
@@ -64,6 +67,10 @@ class ApproachSample:
     estimation_ms: float | None = None
     measurement_fault: str = ""
     velocity: VelocityMeasurement | None = None
+    std: tuple | None = None
+    nis: float | None = None
+    gain: tuple | None = None
+    estimated_crossing_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +108,9 @@ def run_approach(
     wind: WindProfile = WindProfile(),
     compensate_wind: bool = False,
     sensors: SensorSuite | None = None,
+    kalman: KalmanConfig | None = None,
+    calibrate_distance: bool = False,
+    transition_guard: bool = False,
     start_s: float = 0.0,
     monitor: Callable[[NavigationState, VelocityMeasurement, float | None], str | None] | None = None,
     estimator_config: EstimatorConfig | None = None,
@@ -123,6 +133,17 @@ def run_approach(
     result and returns the delivered result and a fault label.
     """
     mode = NavigationMode(mode)
+    if transition_guard and (mode is not NavigationMode.FILTERED_VISION or monitor is None):
+        raise ValueError("Threshold guard requires monitored filtered navigation")
+    if calibrate_distance:
+        if mode is not NavigationMode.FILTERED_VISION or renderer is None:
+            raise ValueError("Range calibration requires the synthetic filtered camera")
+        scene = renderer.renderer
+        dimensions = (scene.camera.width, scene.camera.height, scene.runway.length, scene.runway.width)
+        if dimensions != (1280, 720, 150, 15) or not math.isclose(scene.camera.K[0, 0], 640):
+            raise ValueError("Range calibration only supports the 90 degree synthetic setup")
+    if kalman and kalman.range_noise and not calibrate_distance:
+        raise ValueError("Range noise requires corrected measurements")
     if sensors is not None:
         if mode is not NavigationMode.FILTERED_VISION or not compensate_wind:
             raise ValueError("Sensor trials require compensated filtered vision")
@@ -148,9 +169,13 @@ def run_approach(
     )
     aircraft.time = start_s
     controller = ApproachController(guidance_config)
-    estimator = (
-        StateEstimator(estimator_config) if mode is NavigationMode.FILTERED_VISION else None
-    )
+    estimator = None
+    if kalman is not None:
+        if mode is not NavigationMode.FILTERED_VISION or not compensate_wind:
+            raise ValueError("Kalman trials require compensated filtered vision")
+        estimator = KalmanEstimator(kalman, estimator_config)
+    elif mode is NavigationMode.FILTERED_VISION:
+        estimator = StateEstimator(estimator_config)
     camera = None
     perception_config = None
     if mode is not NavigationMode.GROUND_TRUTH:
@@ -222,10 +247,13 @@ def run_approach(
 
         velocity = None
         delivered, stamp = raw_pose, time_s
+        if calibrate_distance and raw_pose is not None:
+            # Fit from simulation.calibrate_range. Preserve raw capture in the log.
+            delivered = replace(raw_pose, distance=correct_distance(raw_pose.distance))
         if sensors is not None:
             try:
                 velocity, motion, delivered, stamp = sensors.observe(
-                    state, wind, time_s, raw_pose, dt, aircraft.config.gravity,
+                    state, wind, time_s, delivered, dt, aircraft.config.gravity,
                 )
             except SensorUnavailable as error:
                 samples.append(ApproachSample(time_s, state, None, camera_due=camera_due))
@@ -262,7 +290,13 @@ def run_approach(
                 and time_s - last_observation_time > estimator.config.max_prediction_time + 1e-12
             )
             if delivered is not None and not expired and time_s - stamp <= estimator.config.max_prediction_time + 1e-12:
-                correction = estimator.correct(delivered)
+                if kalman is None:
+                    correction = estimator.correct(delivered)
+                else:
+                    correction = estimator.correct(delivered, age_s=time_s - stamp)
+                    if estimator.pending is not None:
+                        reason = "Awaiting confirmation"
+                        correction = None
                 if correction:
                     last_observation_time = stamp
                     estimator.time_since_update = time_s - stamp
@@ -285,24 +319,41 @@ def run_approach(
 
         command = None
         stop = None
+        offset = None
+        if (transition_guard and nav is not None and nav.distance <= 0 and samples
+                and correction is None and samples[-1].estimated_crossing_s is None
+                and velocity.forward > 0 and samples[-1].command is not None):
+            previous = samples[-1]
+            offset = crossing_offset(
+                previous.navigation.distance, nav.distance, previous.velocity.forward, dt,
+                math.sqrt(estimator.variance[0]) if kalman else None,
+            )
         if nav is None:
             stop = Termination.NAVIGATION_UNAVAILABLE
             stop_reason = (
                 f"Estimator {estimator.status.value}"
                 if estimator is not None else reason or "No usable metric pose"
             )
-        elif not np.isfinite(nav.as_array()).all() or nav.distance < 0 or nav.altitude < 0:
+        elif not np.isfinite(nav.as_array()).all() or nav.altitude < 0:
+            stop = Termination.INVALID_NAVIGATION
+            stop_reason = "Navigation state outside guidance domain"
+        elif (nav.distance < 0 and offset is None) or (
+            transition_guard and samples and samples[-1].estimated_crossing_s is not None
+        ):
             stop = Termination.INVALID_NAVIGATION
             stop_reason = "Navigation state outside guidance domain"
         else:
             measurement = GuidanceMeasurement(
-                nav.distance, nav.cross_track, nav.altitude, math.degrees(nav.yaw),
+                0.0 if offset is not None else nav.distance,
+                nav.cross_track, nav.altitude, math.degrees(nav.yaw),
             )
             if velocity is None:
                 command, _ = controller.compute_command(measurement)
             else:
                 try:
                     command = wind_command(controller, measurement, velocity)
+                    if offset is not None:
+                        command = samples[-1].command
                 except InfeasiblePath as error:
                     stop = Termination.INFEASIBLE_PATH
                     stop_reason = str(error)
@@ -317,6 +368,10 @@ def run_approach(
             estimator.status if estimator is not None else None, age, correction,
             estimator.last_rejection_reason if correction is False else None,
             render_ms, perception_ms, estimation_ms, fault, velocity,
+            tuple(np.sqrt(estimator.variance)) if kalman and estimator.initialized else None,
+            estimator.nis if kalman else None,
+            tuple(estimator.gain) if kalman and estimator.gain is not None else None,
+            time_s + offset if offset is not None and command is not None else None,
         ))
         if stop is not None:
             return ApproachRun(samples, stop, stop_reason, wind)
