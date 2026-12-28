@@ -122,6 +122,7 @@ def fly_circuit(mission: Mission, config: RecoveryConfig,
         mission.recovery.append(dict(
             attempt=len(mission.attempts), time_s=aircraft.time, phase=phase, gps_s=stamp,
             along_m=fix.x, cross_m=fix.y, height_m=fix.height, bank_deg=bank, gamma_deg=gamma,
+            evaluation_height_m=state.altitude_m, evaluation_distance_m=state.distance_m,
         ))
         aircraft.step(AircraftCommand(15, bank, gamma), dt)
     mission.outcome = "CIRCUIT_TIMEOUT"

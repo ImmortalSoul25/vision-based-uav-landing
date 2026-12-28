@@ -18,6 +18,7 @@ from estimation.state_estimator import (
     EstimatorConfig, EstimatorStatus, NavigationState, StateEstimator,
 )
 from guidance.controller import ApproachController, GuidanceConfig, GuidanceMeasurement
+from guidance.lateral_prediction import LateralPrediction
 from guidance.test_guidance import SCENARIOS
 from guidance.wind_guidance import InfeasiblePath, VelocityMeasurement, wind_command
 from perception.hybrid_perception import (
@@ -111,6 +112,8 @@ def run_approach(
     kalman: KalmanConfig | None = None,
     calibrate_distance: bool = False,
     transition_guard: bool = False,
+    arrival_guard: bool = False,
+    lateral: LateralPrediction | None = None,
     start_s: float = 0.0,
     monitor: Callable[[NavigationState, VelocityMeasurement, float | None], str | None] | None = None,
     estimator_config: EstimatorConfig | None = None,
@@ -133,6 +136,10 @@ def run_approach(
     result and returns the delivered result and a fault label.
     """
     mode = NavigationMode(mode)
+    if lateral is not None and not arrival_guard:
+        raise ValueError("Predictive lateral feedback requires the arrival guard")
+    if arrival_guard and (sensors is None or monitor is None):
+        raise ValueError("Arrival guard requires sensor telemetry and stability monitoring")
     if transition_guard and (mode is not NavigationMode.FILTERED_VISION or monitor is None):
         raise ValueError("Threshold guard requires monitored filtered navigation")
     if calibrate_distance:
@@ -358,8 +365,21 @@ def run_approach(
                     stop = Termination.INFEASIBLE_PATH
                     stop_reason = str(error)
 
+        corridor_miss = False
+        if lateral is not None and command is not None and offset is None:
+            bank, corridor_miss = lateral.compute(
+                nav.cross_track, nav.distance, velocity.forward, velocity.right,
+                time_s - sensors.gps.latest[0], motion.yaw_rate, velocity.airspeed,
+                aircraft.config.tau_roll, aircraft.config.gravity, controller.config.max_bank_deg,
+            )
+            command = replace(command, roll_deg=bank)
         if monitor is not None and command is not None:
             decision = monitor(nav, velocity, age)
+            if corridor_miss and not decision:
+                decision = "Projected corridor miss"
+            if arrival_guard and not decision:
+                from simulation.arrival import check_arrival
+                decision = check_arrival(nav, velocity, motion.yaw_rate, command, aircraft.config)
             if decision:
                 stop, stop_reason, command = Termination.GO_AROUND, decision, None
         samples.append(ApproachSample(
