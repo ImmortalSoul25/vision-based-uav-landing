@@ -1,10 +1,10 @@
 # PROJECT_CONTEXT — Vision-Based Autonomous Landing System for Fixed-Wing UAVs
 
-**Handover checkpoint:** Module 12.6 pushed at 4c6f8fe. Module 13.1A-I implemented. Review the frozen baseline and draft labels before 13.2. No verified go-around envelope. See §§27-30.
+**Handover checkpoint:** Module 12.6 pushed at 4c6f8fe. Module 13.1A-I committed at aad5e5c. Module 13.2A-H evaluated offline on the original and follow-up recordings. Review the surface detector and draft labels before Phase B. No verified go-around envelope. See §§27-32.
 
 ## 0. Instructions for the receiving ChatGPT conversation
 
-This is the continuation of an existing incremental engineering and learning project, not a new project. Read this document, inspect the local repository and Git status, and continue from Module 11.3. The repository is authoritative for current code, exact signatures, configuration and tests. Do not regenerate working modules or silently change conventions. This document records prior discussions, reported experiments and recovered source snapshots; it is not a flight-readiness certification.
+Read this document, inspect the local repository and Git status, and continue from the latest handover checkpoint. The repository is authoritative for current code, exact signatures, configuration and tests. Do not regenerate working modules or silently change conventions. This document records prior discussions, reported experiments and recovered source snapshots. It does not certify flight readiness.
 
 Status vocabulary: **Implemented** means code existed or was reported running; **tested** means a specific reported test or experiment exists; **planned** means not yet demonstrated; **unverified** means the handover lacks sufficient evidence. Exact historical titles/numbers for Modules 4–10 are not recoverable; their known functional work is inventoried below without inventing a mapping. The local chat should inspect Git history to recover it if useful. Current branch, commit, uncommitted changes and latest full-suite result are unknown.
 
@@ -257,7 +257,7 @@ Record top-down and side-view trajectories, true and estimated navigation states
 | 12.5 | Monte Carlo and robustness evaluation | Simulation and tracking experiments evaluated, see §§23-25. Operating envelope unresolved |
 | 12.6 | Approach safety and recovery validation | A-G simulation experiments complete. Timing requirement unmet. See §§26-27 |
 | 13.1 | Actual recorded aircraft landing videos | A-I implemented, draft evaluation pending human review. See §§28-30 |
-| 13.2 | Detector improvements based on real data | Planned |
+| 13.2 | Detector improvements based on real data | A-H offline experiment implemented. Phase B pending review. See §31 |
 | 13.3 | Camera calibration and mount characterization | Planned |
 | 13.4 | Raspberry Pi performance benchmarking | Planned |
 | 13.5 | ArduPilot Plane SITL and telemetry/interface investigation | Planned |
@@ -505,3 +505,22 @@ Local results/real_video/baseline used the four development clips in §29. Avail
 Geometry returned after 57 internal interruptions. Three clips ended without it. Longest no-output spans in §29 order were 0.583, 1.433, 2.367 and 4.567 s including initial and trailing gaps. Output return does not establish correct reacquisition. Goaround frame 238 showed a 405 px apparent center jump. Paired local p95 was 144.3, 241.6, 212.5 and 172.3 ms respectively. All 952 exceeded nominal frame periods. This excludes video I/O and is not a Pi benchmark. tests/test_evaluation_metrics.py added six tests. 37 focused tests passed, 457 full tests passed in 26.83 s.
 
 Decision pending user review. Keep this baseline intact, verify draft edges at native resolution and obtain negative examples and separate flights. After approval begin 13.2 by testing exterior surface selection against interior lane and threshold paint, using the frozen baseline for comparison. Keep all work offline.
+
+## 31. Module 13.2A-H - Classical exterior surface experiment
+
+The user authorized Phase A only. perception/surface_detector.py is an offline alternative, with no integration into guidance or the frozen 13.1 detector. real_video/compare_surfaces.py and real_video/README.md document reproducible paired evaluation, heuristics and limitations. tests/test_surface_detector.py covers synthetic scenes, track memory, abstention, a known road false positive, audit and paired report generation. .gitignore adds local images and incoming datasets. No ML training yet.
+
+A checked frozen source identity, clocks and labels, and sampled native colour transitions on 44 drafts. Three pairs missing, two without shared rows (track 01 frames 34 and 38), four weak contrast (track 02 frame 60 and goaround frames 390, 420, 449). No human verification. B-E smooth and normalize chroma at 480 px width, retain paint inside the surface at three thresholds, find bilateral vegetation transitions and robustly fit diverging exterior lines. F-G use a 0.25 s last-accepted track for ranking and rejection, not prediction. Confidence is a heuristic. Initial trial_a incorrectly selected the visible aircraft nose on difficult footage. Final run excludes bottom-only hypotheses, splits broad background connections and constrains perspective. These changes were developed using the evaluation clips.
+
+H results/real_video/phase_a paired with baseline. Same 10% tolerance and original drafts. Per clip (track 01, track 02, difficult, goaround) matches 5/11, 6/6, 4/7 and 14/17 vs 0/11, 1/6, 0/7 and 7/17. Overall 29 matches, six misplaced, six missing. Shared rows only 29/39 vs 8/39. At 5% and 20% tolerance 15 and 35 matches respectively. No real negative footage or holdout. Availability 793/952 vs 432/952. Longest gap track 01 worsened from 0.583 to 0.833 s. Surface-only desktop p95 ms 18.44, 25.72, 34.02, 28.45. Twelve frame periods exceeded. OpenCV reported 22 threads. No onboard performance claim.
+
+Next after review is Phase B 13.2I segmentation annotation format. Seek permission-cleared onboard videos and masks, road and taxiway negatives, banked approaches, grass with known boundaries and separate unseen sites. The development footage cannot support a safety or generalization claim. Keep the 13.1 baseline unchanged.
+Validation: 15 focused tests passed. First combined shell returned 1 despite 472 passes. Standalone full rerun confirmed 472 passed in 53.62 s, pytest exit 0.
+
+## 32. Follow-up clips and version checkpoints
+
+Four additional clips were processed separately with unchanged detectors. The local one-off scripts and reference sketches remain under results/real_video/new_clips alongside run1. They are excluded from Git. See the root README for per-clip results. Across 1,560 frames, the 13.1 and 13.2 detectors returned 850 and 1,082 pairs respectively. Of 20 evenly spaced previews, 16 were scorable with approximate source_draft_320 labels. Matches were 3 and 12 respectively. Do not pool these with visual_draft_480. Flight independence and negative labels remain unverified.
+
+Review difficult_goaround_01 frames 260, 269, 280 and 286 for high-scoring aircraft-structure confusion even after bottom-region filtering. On goaround_02 only 40/360 frames produced Phase A geometry. Keep visibility loss separate from inappropriate rejection. No operational change or Phase B training.
+
+Before rerunning the original local registered batch, reconcile the renamed athletictrack_01 and athletictrack_02 MP4 paths with the existing atheletictrack_01 and atheletictrack_02 registry IDs. File hashes matched at follow-up. Preserve existing IDs and annotation links. The follow-up test bypassed registration. The isolated 13.1 index passed 457 tests. The 13.2 working tree passed 472 tests.

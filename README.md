@@ -2,7 +2,7 @@
 
 This project studies whether an onboard camera can provide reliable runway-relative measurements during a fixed-wing approach. It combines a closed-loop simulator with offline evaluation on recorded aircraft footage.
 
-**Current checkpoint — Module 13.1A–I.** The simulator can compare three guidance modes. The recorded-video pipeline measures detection quality and interruptions without sending commands to an aircraft. The recovery timing requirement remains unmet. No safe go-around envelope has been established.
+**Current checkpoint — Module 13.2 Phase A (A–H).** The new surface detector matched 29 of 41 draft boundary pairs on the development clips, up from 8. A later recording exposed a high-scoring false detection on the aircraft nose. The detector runs offline. The recovery timing requirement remains unmet and no safe go-around envelope has been established.
 
 [Run the tests](#setup-and-tests) · [Simulate an approach](#closed-loop-simulation) · [Evaluate footage](#recorded-video-workflow) · [Detailed video guide](real_video/README.md) · [Engineering history](PROJECT_CONTEXT.md)
 
@@ -104,6 +104,64 @@ Each fresh run needs a new directory. To rebuild reports from a completed run, u
 On four development clips, the shared boundary pipeline returned geometry on **432/952 frames**. Of 41 draft edge pairs, 8 matched, 14 were misplaced and 19 had no output. Precision was 36.36% and recall was 19.51%. Both corner methods scored zero matches on ten complete runway polygons. Interior lanes and threshold paint frequently confused the detector.
 
 Inspect `scores.csv` for individual frames, `accuracy.csv` for threshold sensitivity, `gaps.csv` and `motion.csv` for continuity, and `timing.csv` for local processing costs. The 44 draft keyframes are approximate. No independent negative set or holdout was available. These thresholds are evaluation conventions.
+
+### Module 13.2 Phase A — Exterior surface detection
+
+[SurfaceDetector](perception/surface_detector.py) is a separate classical vision experiment. It leaves the baseline, corner detectors and simulated controller unchanged. Use one detector per recording. Its `process(image, seconds)` method accepts BGR frames with increasing timestamps and returns diagnostics and fitted lines in original image coordinates.
+
+| Stage | What it does |
+| --- | --- |
+| A | Checks source hashes, labels, clock alignment, shared image rows and local contrast across labeled strokes |
+| B–D | Smooths a 480-pixel-wide image, normalizes colour and builds several masks that retain lane paint inside the target |
+| E | Fits exterior lines to connected regions and checks bilateral contrast, divergence, visible support and fit error |
+| F–G | Ranks candidates using the last accepted pair for up to 0.25 seconds. Rejects weak, competing, bottom-only or abruptly displaced fits without filling gaps. |
+| H | Uses the same boundary metrics on both detectors with identical source frames and annotations |
+
+Run this after creating the development snapshot above. Keep its source files and labels unchanged.
+
+```powershell
+python -m pytest -q tests/test_surface_detector.py
+$phaseA = "results/real_video/surface_$(Get-Date -Format yyyyMMdd_HHmmss)"
+python -m real_video.compare_surfaces --baseline $baseline --output $phaseA
+Invoke-Item "$phaseA/comparison.png"
+Import-Csv "$phaseA/accuracy.csv" |
+    Where-Object { $_.primary -eq 'True' -and $_.subset -eq 'original' } |
+    Format-Table model,group,eligible,tp,fp,fn,precision,recall
+```
+
+#### Development results
+
+| Recording | Frames | 13.1 outputs | 13.2 outputs | 13.1 matches | 13.2 matches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Athletic track 01 | 192 | 137 | 161 | 0/11 | 5/11 |
+| Athletic track 02 | 155 | 27 | 116 | 1/6 | 6/6 |
+| Difficult 01 | 155 | 44 | 81 | 0/7 | 4/7 |
+| Go-around 01 | 450 | 224 | 435 | 7/17 | 14/17 |
+| **Total** | **952** | **432** | **793** | **8/41** | **29/41** |
+
+Phase A had 29 matches, six misplaced pairs and six misses. Precision reached 82.86% and recall 70.73%. At 5% tolerance only 15 pairs matched. Two banked track frames lacked overlapping labeled rows. Excluding those two yielded 8/39 and 29/39 matches. The longest track 01 gap increased from 0.583 to 0.833 seconds.
+
+Surface-only desktop processing exceeded the nominal frame period on 12 of 952 frames. Per-clip 95th percentiles ranged from 18.44 to 34.02 ms. The 13.1 timer included both corner branches and shared geometry, so the timings measure different workloads. Neither measures Raspberry Pi performance.
+
+#### Follow-up recordings
+
+The unchanged algorithms processed four additional clips at 1280 × 720 and 24 FPS. Five frames per clip were sampled at even intervals. Sixteen had draft pairs drawn on 320 × 180 previews. Four go-around frames were left unscored. These approximate spot checks use a different annotation source and remain separate from the development benchmark.
+
+| Recording | Frames | 13.1 outputs | 13.2 outputs | 13.1 spot matches | 13.2 spot matches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| athletictrack_03 | 360 | 284 | 360 | 0/5 | 5/5 |
+| difficult_02 | 480 | 287 | 415 | 2/5 | 4/5 |
+| difficult_goaround_01 | 360 | 200 | 267 | 1/3 | 2/3 |
+| goaround_02 | 360 | 79 | 40 | 0/3 | 1/3 |
+| **Total** | **1,560** | **850** | **1,082** | **3/16** | **12/16** |
+
+**Failure to review:** On difficult_goaround_01, sampled frames 260, 269, 280 and 286 showed the detector following aircraft structure with scores around 0.8. The score is an uncalibrated heuristic. On goaround_02, output fell to 40/360 frames. Separating appropriate rejection from missed detections requires visibility labels. The follow-up clips have no verified holdout status.
+
+### Open questions and Phase B
+
+The current method assumes a visible contrast with surrounding vegetation and moderate bank. A synthetic road also passed the detector. Grass strips, indistinguishable surfaces, camera occlusion and highly asymmetric views need independent evaluation.
+
+Phase B is planned. Start with a segmentation label format, verified negative examples and flight-level splits. Preserve licensed source material and separate unseen sites. See [the collection guide](real_video/README.md#phase-b-collection-guide). No machine learning model has been trained.
 
 ## Validation and deployment boundaries
 

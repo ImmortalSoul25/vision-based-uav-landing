@@ -96,3 +96,47 @@ Accuracy is pooled by counting labeled frames within each group. A misplaced pre
 Availability counts any returned output. Gaps use elapsed time from first missing frame to next output with a nominal final frame period at clip end. Only internal gaps count toward recovery time. Check gaps.csv for initial, terminal and never-seen cases. Motion compares consecutive available fits at the midpoint row of their common support. Both camera motion and switching lines can move the center. Timing measures both detectors and shared geometry together, excluding decoding, overlays and saving.
 
 Read statuses.csv for internal rejection reasons and outcomes.csv for label comparisons. A rejected fit can be appropriate. A too_narrow result means the failed fit averages below 80% of labeled width at the primary cutoff. Disjoint means insufficient common rows. Inspect review JPEGs with red predictions against green and blue label edges before attributing a cause. The overview marks evaluated successes and failures over the raw output timeline. Unmarked frames have no verdict.
+
+## 13.2A-H | Offline exterior boundary comparison
+
+Run from the repository root after creating the 13.1 development snapshot. The command checks the exact registered sources, annotations and timestamps, reuses the frozen frame CSVs and refuses to overwrite an existing output folder.
+
+```powershell
+conda activate uav-landing
+$env:MPLBACKEND = 'Agg'
+python -m pytest -q tests/test_surface_detector.py
+python -m pytest -q tests
+$run = "results/real_video/surface_$(Get-Date -Format yyyyMMdd_HHmmss)"
+python -m real_video.compare_surfaces --baseline results/real_video/baseline --output $run
+Import-Csv "$run/accuracy.csv" | Where-Object { $_.subset -eq 'original' -and $_.primary -eq 'True' } | Format-Table model,group,eligible,tp,fp,fn,precision,recall
+Import-Csv "$run/scores.csv" | Where-Object { $_.model -eq 'surface' -and $_.result -ne 'match' } | Format-Table clip,frame,audit,result,worst_edge,coverage
+Import-Csv "$run/timing.csv" | Format-Table
+Invoke-Item "$run/comparison.png"
+Invoke-Item "$run/difficult_01/000104.jpg"
+```
+
+### A | Label audit
+
+compare_surfaces.audit samples BGR differences across each original stroke at offsets of 1% image width along its normal. A median Euclidean difference below 20 on either side triggers review. This flag is heuristic. A strong transition can also be paint. Check scores.csv and the native JPEGs (red predictions, green and blue labels). The original subset preserves 13.1 scoring. The shared_rows subset requires ordered, non-crossing sides with a common vertical interval for positive examples. Both retain weak-contrast pairs. Never interpret these checks as independent ground truth.
+
+### B-E | From pixels to boundary candidates
+
+surface_detector.chroma resizes to 480 px wide, smooths and computes (G - B - 0.65 max(R-G,0)) / (max(R,G,B)+12). With BGR channels in 0-255, the ratio reduces sensitivity to a common exposure multiplier. The offset limits dark-pixel noise. The red correction retains red tracks. Neutral paint stays with gray pavement. The method assumes greener or yellower surroundings and can fail with strong colour casts.
+
+regions thresholds at three levels, closes small holes and removes isolated patches. It removes runs touching the image sides and splits abrupt narrowing to reduce connections to sky. candidates fits x = a*y + b by least squares on paired component limits, trimming joint residuals. Checks include visible support, outward divergence, increasing width, fill, bilateral colour contrast and line residuals. The method assumes moderate bank and straight edges. Pixel centers are mapped back through the resize before scoring.
+
+### F-G | Tracking and abstention
+
+Use a new SurfaceDetector per sequence and call process(bgr, seconds) in order. The score weights contrast, retained rows, vertical extent, width and residual quality by 30%, 25%, 20%, 10% and 15%. It is uncalibrated. Ranking penalizes the largest edge displacement on the shared interval with the last accepted pair. Linear differences attain their largest absolute value at an endpoint. Disjoint support is treated as a jump. Reject weak scores below 0.62, jumps over 9% image width, competing fits within 0.04 rank and over 8% apart, and pairs starting below 75% image height. Memory expires after 0.25 s. No stale estimate is emitted. frames.csv records each decision. A rejected frame can still have a high appearance score.
+
+### H | Interpretation
+
+The 13.1 corner detectors are unchanged and outside this boundary comparison. The surface timing measures process alone. Do not compare it as a speedup against 13.1 paired timings. Availability, gaps, motion and accuracy use the same functions in both arms. The road fixture in tests/test_surface_detector.py deliberately documents a known false positive. An unmarked road and an authorized strip may be visually indistinguishable. No operational controller consumes these results.
+
+## Phase B collection guide
+
+Use data/real/videos for video originals, data/real/images for stills and data/real/incoming for source notes or complete downloaded datasets. All are ignored by Git. Preserve supplied masks, class maps, license and attribution. Do not rename or replace existing registered files. Use unique names such as site03_flight02_approach01.mp4. No registration or conversion is needed yet.
+
+Prefer continuous forward onboard views from far approach to rollout or go-around, including the periods when the target leaves view. Keep original frame rates, aspect ratio and quality. Include varied cameras, surface types, sites, shadows, overcast, bank, offset, blur, cropping and visible aircraft noses. Include hard negatives such as roads, taxiways, parking lots, fields and scenes facing away from a strip. Include views containing both a runway and a plausible distractor. For grass, supply evidence of the intended boundary or mark it unknown. For tracks include the whole width and paint. Never infer a boundary from a guessed width.
+
+Keep a local notes file with filename, site alias, flight or recording group, source URL or owner, permission/license, intended surface, target visibility, lighting, camera and any known edits. Use unknown when necessary. Keep all excerpts, stills and derivatives of a recording together. Reserve entire unseen sites before tuning. No new flights are requested.

@@ -19,6 +19,8 @@ results/*
 
 # Local recordings, private metadata, calibration and labels
 /data/real/videos/
+/data/real/images/
+/data/real/incoming/
 /data/real/metadata/
 /data/real/annotations/
 /data/real/calibration/
