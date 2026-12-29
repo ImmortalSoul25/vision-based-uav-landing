@@ -16,3 +16,14 @@ results/*
 
 # Environment variables
 .env
+
+# Local recordings, private metadata, calibration and labels
+/data/real/videos/
+/data/real/metadata/
+/data/real/annotations/
+/data/real/calibration/
+/data/real/telemetry/
+/data/real/*.[mM][pP]4
+/data/real/*.[mM][oO][vV]
+/data/real/*.[aA][vV][iI]
+/data/real/*.[mM][kK][vV]

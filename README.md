@@ -1,93 +1,112 @@
 # Vision-Based Autonomous Landing System for Fixed-Wing UAVs
 
-A closed-loop simulation of vision-based autonomous approach
-and landing guidance for fixed-wing UAVs.
+This project studies whether an onboard camera can provide reliable runway-relative measurements during a fixed-wing approach. It combines a closed-loop simulator with offline evaluation on recorded aircraft footage.
 
-## Objectives
+**Current checkpoint — Module 13.1A–I.** The simulator can compare three guidance modes. The recorded-video pipeline measures detection quality and interruptions without sending commands to an aircraft. The recovery timing requirement remains unmet. No safe go-around envelope has been established.
 
-- Synthetic runway and camera image generation
-- Computer vision-based runway detection
-- Camera geometry and relative pose estimation
-- Fixed-wing aircraft simulation
-- Closed-loop visual guidance
-- Quantitative performance evaluation
+[Run the tests](#setup-and-tests) · [Simulate an approach](#closed-loop-simulation) · [Evaluate footage](#recorded-video-workflow) · [Detailed video guide](real_video/README.md) · [Engineering history](PROJECT_CONTEXT.md)
 
-## Technology Stack
+## Setup and tests
 
-Python, NumPy, OpenCV, SciPy and Matplotlib.
+Run PowerShell from the repository root. The recorded development runs used Python 3.11. The dependency list is unpinned, so package versions may differ on another machine.
 
-## Development Progress
+```powershell
+# Skip creation if uav-landing already exists
+conda create -n uav-landing python=3.11 -y
+conda activate uav-landing
+python -m pip install -r requirements.txt
+python -m pytest -q tests
+```
 
-- [x] Camera intrinsic model
-- [x] World, body and camera coordinate frames
-- [x] Aircraft Euler angle transformations
-- [x] Camera extrinsic transformations
-- [x] Physical 3D-to-2D projection
-- [x] Physical runway homography
-- [x] Aircraft-pose-dependent camera rendering
-- [ ] Physical runway pose estimation
-- [ ] Aircraft dynamics simulation
-- [ ] Closed-loop landing guidance
+The tests use synthetic scenes and temporary fixtures. Private recordings are unnecessary for the test suite. OpenCV needs a working video codec for encoded reviews and a desktop display for the annotation editor. For plots without a display, set `$env:MPLBACKEND = 'Agg'`.
 
-## Disclaimer
+## How the project fits together
 
-This project is a simulation-based research and educational
-demonstration, not a validated real-world flight-control system.
+| Directory | Responsibility |
+| --- | --- |
+| [camera](camera/) | Intrinsics, coordinate transforms, projection and homography |
+| [perception](perception/) | Segmentation, corner ordering, line fitting, adaptive boundary geometry and pose estimation |
+| [estimation](estimation/) | State prediction, measurement updates, uncertainty and reacquisition |
+| [guidance](guidance/) | Simulated approach guidance and command limits |
+| [dynamics](dynamics/) | Seven-state fixed-wing kinematics, coordinated turns and first-order responses with Euler or RK4 integration |
+| [simulation](simulation/) | Rendering, sensors, disturbances, closed-loop experiments, terminal approach and recovery analysis |
+| [real_video](real_video/) | Source registration, decoding, annotation, detector comparison and reports |
+| [tests](tests/) | Unit, regression and integration tests |
 
-### Automatic Runway Corner Detection
+## Closed-loop simulation
 
-- HSV-based runway surface segmentation
-- Morphological mask refinement
-- Contour extraction
-- Douglas-Peucker polygon approximation
-- Geometric candidate validation
-- Automatic corner correspondence ordering
-- Image-based 6-DOF pose estimation using PnP
+```mermaid
+flowchart LR
+    Aircraft[Simulated aircraft] --> Camera[Camera and simulated sensors]
+    Camera --> Vision[Runway measurements]
+    Vision --> Filter[State estimator]
+    Filter --> Guidance[Simulated guidance]
+    Vision -->|Raw mode| Guidance
+    Aircraft -->|Reference mode only| Guidance
+    Guidance --> Aircraft
+```
 
-### Preliminary Synthetic Results
+Module 11 compares ground-truth reference, raw vision and filtered vision. The vision modes receive image measurements and simulated sensor inputs. Ground truth is also used for rendering and evaluation. A four-corner pose estimate uses calibrated camera geometry and known runway correspondences. Partial boundaries can provide image geometry without establishing metric position.
 
-Evaluated across five controlled synthetic
-approach scenarios:
+```powershell
+python -m simulation.compare_closed_loop --scenario centered
+python -m simulation.compare_closed_loop --scenario centered --outage 2 3
+```
 
-- Detection success: 5/5
-- Mean corner RMSE: 0.927 pixels
-- Mean position error: 0.189 metres
-- Maximum position error: 0.310 metres
-- Maximum absolute yaw error: 0.0724 degrees
+Read the termination reason and threshold criteria alongside each trajectory. The command prints the comparison folder containing `summary.csv` and `evaluation.png`. Each mode also writes an `approach.csv`. Repeating the same simulation case can replace its previous output.
 
-Ground truth is used only for evaluation,
-not during detection or pose estimation.
+Module 12 adds changing wind and gusts, airspeed and ground-velocity measurements, noisy and delayed sensors, dropouts, estimator uncertainty, different surfaces, Monte Carlo evaluation and simulated recovery attempts. The simplified model has not been validated against SkyHauler flight dynamics. See [the recovery audit](simulation/audit_recovery.py) and sections 23–27 of [the project context](PROJECT_CONTEXT.md) for unresolved timing and tracking limitations.
 
-### Known Limitations
+### Earlier synthetic benchmark
 
-- HSV segmentation is sensitive to environmental
-  appearance.
-- Current segmentation failed on tested real
-  runway photographs.
-- Full pose estimation requires identifiable
-  correspondences and known runway geometry.
-- Partial runway visibility limits four-corner
-  pose estimation.
-- Results are preliminary simulation results,
-  not real-world flight validation.
+The original five controlled synthetic approaches yielded five corner detections, 0.927 px mean corner RMSE, 0.189 m mean position error, 0.310 m maximum position error and 0.0724° maximum absolute yaw error. These historical figures describe a small calibrated simulation. Recorded clips below have no calibration or surveyed pose reference.
 
-  ### Fixed-Wing Aircraft Dynamics
+## Recorded video workflow
 
-Implemented a simplified seven-state fixed-wing
-aircraft simulation model.
+Use permission-cleared footage. Place a new recording in `data/real/videos/` and replace the example filename and identifiers below. Register a source once. Group clips from one flight under the same flight ID. Reserve independent flights and locations for holdout evaluation before tuning.
 
-Features:
+```powershell
+python -m real_video.evaluate_video register track_demo data/real/videos/track_demo.mp4 --flight flight_01 --source recorded --surface athletic_track --split development
+python -m real_video.evaluate_video inspect track_demo --every 10
+python -m real_video.evaluate_video evaluate track_demo
+python -m real_video.annotate_video track_demo --start 0
+python -m real_video.annotate_video track_demo --preview
+```
 
-- Runway-relative position and orientation
-- Three-dimensional translational kinematics
-- Coordinated-turn dynamics
-- First-order bank-angle response
-- Flight-path angle and airspeed response
-- Command saturation
-- Euler and fourth-order Runge-Kutta integration
-- Trajectory visualization
-- Automated numerical and behavioural tests
+Label the **entire athletic track width**, including interior paint. Draw the exterior boundaries only where visible. Leave uncertain features empty. See the [annotation controls and scoring guide](real_video/README.md) for partial visibility, absent targets and provenance.
 
-The model is intended for simulated guidance
-and perception experiments rather than
-high-fidelity aerodynamic prediction.
+Registration saves local paths and SHA-256 fingerprints. Keep originals in place. The registry, labels, calibration, telemetry, input videos and generated reports are excluded from Git. The historical tables below require the corresponding private inputs and labels to reproduce.
+
+### Module 13.1 baseline
+
+A–E register recordings, inspect timestamps, compare HSV and contrast corner candidates, render reviews and collect annotations. F–I measure image-space localization, output continuity and processing time, then summarize failures by clip and label source.
+
+```powershell
+python -m pytest -q tests/test_real_video.py tests/test_annotations.py tests/test_evaluation_metrics.py
+$stamp = Get-Date -Format yyyyMMdd_HHmmss
+$baseline = "results/real_video/baseline_$stamp"
+python -m real_video.evaluate_dataset --split development --output $baseline
+Invoke-Item "$baseline/overview.png"
+Import-Csv "$baseline/availability.csv" | Format-Table
+```
+
+Each fresh run needs a new directory. To rebuild reports from a completed run, use `python -m real_video.evaluate_dataset --report-only --output $baseline`. This uses saved labels. After editing labels, create a fresh snapshot.
+
+| Metric | Interpretation |
+| --- | --- |
+| Availability | Fraction of all decoded frames with output, including wrong detections |
+| Edge match | Each side's mean absolute horizontal error divided by local labeled width must be at most 10% on common supported rows |
+| Coverage | Fraction of the labeled vertical span used for the comparison |
+| Polygon match | Pixel-mask intersection over union of at least 0.50 on complete polygons |
+| Precision and recall | Correct detections divided by predictions and eligible targets respectively. A misplaced pair counts as both a false positive and a missed target. |
+| Gap | Time without output. Initial and terminal gaps are separate from recovered interruptions. |
+
+On four development clips, the shared boundary pipeline returned geometry on **432/952 frames**. Of 41 draft edge pairs, 8 matched, 14 were misplaced and 19 had no output. Precision was 36.36% and recall was 19.51%. Both corner methods scored zero matches on ten complete runway polygons. Interior lanes and threshold paint frequently confused the detector.
+
+Inspect `scores.csv` for individual frames, `accuracy.csv` for threshold sensitivity, `gaps.csv` and `motion.csv` for continuity, and `timing.csv` for local processing costs. The 44 draft keyframes are approximate. No independent negative set or holdout was available. These thresholds are evaluation conventions.
+
+## Validation and deployment boundaries
+
+SkyHauler is the intended test platform. Planned equipment includes a Pixhawk 2.4.8 running ArduPilot Plane, GPS, airspeed sensing, telemetry, a Raspberry Pi and an onboard camera. Camera calibration, mounting, companion-computer selection and sustained onboard performance remain open.
+
+The validation sequence proceeds from simulation and recorded video through camera characterization, hardware benchmarking, SITL, ground testing and read-only shadow flights under manual control. Comparison of shadow logs and independent technical and safety review precede any authorized experimental flight-control testing. This repository's offline results provide no flight authorization.

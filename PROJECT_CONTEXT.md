@@ -1,6 +1,6 @@
 # PROJECT_CONTEXT — Vision-Based Autonomous Landing System for Fixed-Wing UAVs
 
-**Handover checkpoint:** Module 12.5A-L pushed at 84db194. Module 12.6A-G evaluated locally. No verified go-around envelope. Original segmentation and fixed-gain estimator remain defaults. See §§23-27.
+**Handover checkpoint:** Module 12.6 pushed at 4c6f8fe. Module 13.1A-I implemented. Review the frozen baseline and draft labels before 13.2. No verified go-around envelope. See §§27-30.
 
 ## 0. Instructions for the receiving ChatGPT conversation
 
@@ -256,7 +256,7 @@ Record top-down and side-view trajectories, true and estimated navigation states
 | 12.4 | Different runway/surface types and environmental conditions | Pushed at cd3fe41, see §22 |
 | 12.5 | Monte Carlo and robustness evaluation | Simulation and tracking experiments evaluated, see §§23-25. Operating envelope unresolved |
 | 12.6 | Approach safety and recovery validation | A-G simulation experiments complete. Timing requirement unmet. See §§26-27 |
-| 13.1 | Actual recorded aircraft landing videos | Planned; first real-flight-data validation |
+| 13.1 | Actual recorded aircraft landing videos | A-I implemented, draft evaluation pending human review. See §§28-30 |
 | 13.2 | Detector improvements based on real data | Planned |
 | 13.3 | Camera calibration and mount characterization | Planned |
 | 13.4 | Raspberry Pi performance benchmarking | Planned |
@@ -479,3 +479,29 @@ G. simulation/recovery_report.py reports events, responses, bank, timing, plots 
 Reproduce with python -m simulation.audit_recovery and python -m simulation.recovery_report using §25 inputs. Then python -m simulation.validate_recovery --seed 1260 --workers 7 and python -m simulation.recovery_report --seed 1260. tests/test_recovery_audit.py and tests/test_recovery_response.py passed 24 tests. python -m pytest -q tests passed 420 in 20.99 s.
 
 Next after review is Module 13.1 read-only recorded landing video intake and validation. Keep the late attitude triggers open for higher-fidelity dynamics, independent response measurements and later SITL evaluation. No automatic promotion of the observer or a flight decision height.
+
+## 28. Module 13.1A-D - Local video intake and paired review
+
+Offline only. See real_video/README.md for commands. real_video/dataset.py registers a clip in place by SHA-256, flight, split, source, surface and notes. Absolute paths and private manifests stay local. .gitignore protects the designated local folders. real_video/video_reader.py streams BGR frames, labels timing fallback, extracts PNGs and writes timestamps.csv. real_video/visualizer.py calls uncalibrated HybridPerception once and adds the contrast corner branch on the same image. Both use the same existing boundary geometry. No metric pose, guidance or simulator truth. real_video/evaluate_video.py produces silent nominal-FPS videos, CSV and summary, plus separate photo comparisons. Never infer real accuracy from a candidate or a GEOMETRY_ONLY result.
+
+Local checks with tests/test_real_video.py passed 16 cases. Full tests directory passed 436 in 49.32 s. No recorded landing footage in data/real. The onboard_demo synthetic recording has burned-in simulator text. All 95 frames at 1280x720, 10 FPS, decoded with decoder timestamps (0-9.4 s). Both corner branches returned 93 candidates each. Shared geometry accepted 2. All three encoded outputs decoded to 95 frames. Stride 10 extracted ten PNGs. Five existing real stills yielded five accepted boundary pairs, one HSV candidate and zero contrast candidates. Visual review of runway_04 shows the accepted pair spans a wider area than the central runway and HSV marks an unrelated feature. Preserve this case for annotation. These counts are software checks only.
+
+This intake checkpoint is superseded by §§29-30. Module 12.6 timing issues remain unresolved.
+
+## 29. Module 13.1E - Recorded footage and annotation editor
+
+Local files retain the spelling atheletictrack_01, atheletictrack_02, difficult_01, goaround_01. Each is recorded development footage with provisional unknown_<clip> flight ID, no calibration and no claimed independent holdout. Metadata and raw clips stay local. All 952 frames used decoder timestamps and the 12 encoded review videos were verified by decoding. Respective counts (frames / HSV candidates / contrast candidates / shared geometry) are 192/22/0/137, 155/11/0/27, 155/27/6/44 and 450/14/18/224. Outputs are in results/real_video/<clip>. These are availability counts. Inspect track 01 frame 105, track 02 frame 111, difficult frame 104 and go-around frame 312 for interior-marking confusion. Detector unchanged.
+
+real_video/annotations.py and real_video/annotate_video.py support manual labeling, atomic local JSON saves, source matching and separate previews. See real_video/README.md. 44 visually estimated draft keyframes (11, 8, 8, 17 respectively) were drawn from 480x270 source previews without detector overlays and mapped to original pixel coordinates. All reopened and checked for timestamp agreement. 41 have edge pairs, 10 have polygons, 12 have threshold segments. Whole track means outer surface edges, no lane selection. Thresholds are apparent near-edge image features, not surveyed positions. Empty features are missing data. The labels are local and provisional, not independent human ground truth. tests/test_annotations.py includes scripted GUI events. 31 video tests and 451 full tests passed (44.02 s full). No manual desktop interaction verified.
+
+The provisional evaluation follows. Native-resolution label verification remains open.
+
+## 30. Module 13.1F-I - Frozen recorded-video baseline
+
+The user confirmed the entire athletic track width as the target. F real_video/evaluation_metrics.py compares both exterior edges only on common supported rows and separately checks corner polygon overlap. G real_video/temporal.py computes availability, gaps, apparent center jumps and paired timing. H real_video/batch.py and evaluate_dataset.py process one partition sequentially, cache frame logs and label snapshots, check CSV hashes and export tables and overview.png. I outcomes.csv and scores.csv classify failures and identify review frames. See real_video/README.md for commands and definitions. No detector, guidance or aircraft interface changes.
+
+Local results/real_video/baseline used the four development clips in §29. Availability counts reproduced exactly. The 44 visual_draft_480 labels are approximate and sparse. On 41 edge pairs, 8 matches, 19 missing, 7 too narrow, 1 other misalignment and 6 disjoint supports at the provisional 10% width tolerance. Precision 8/22 and recall 8/41. Matches at 5%, 10%, 20% were 2, 8, 8. Mean absolute center error 3.17% of image width on just 16 measurable pairs with mean vertical coverage 51.75%. Per clip matches 0/11, 1/6, 0/7, 7/17. Review track 01 frame 0 (interior line, 57% width), track 02 frame 0 (match), difficult 104 (paint, 41% width) and goaround 90 (match). All 10 complete polygons were runway examples. HSV missed all, Contrast returned two disjoint polygons and missed eight. No negative frames for specificity, no independent holdout or metric pose accuracy. Do not infer performance on new flights.
+
+Geometry returned after 57 internal interruptions. Three clips ended without it. Longest no-output spans in §29 order were 0.583, 1.433, 2.367 and 4.567 s including initial and trailing gaps. Output return does not establish correct reacquisition. Goaround frame 238 showed a 405 px apparent center jump. Paired local p95 was 144.3, 241.6, 212.5 and 172.3 ms respectively. All 952 exceeded nominal frame periods. This excludes video I/O and is not a Pi benchmark. tests/test_evaluation_metrics.py added six tests. 37 focused tests passed, 457 full tests passed in 26.83 s.
+
+Decision pending user review. Keep this baseline intact, verify draft edges at native resolution and obtain negative examples and separate flights. After approval begin 13.2 by testing exterior surface selection against interior lane and threshold paint, using the frozen baseline for comparison. Keep all work offline.
