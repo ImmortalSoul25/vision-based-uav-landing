@@ -20,7 +20,7 @@ from simulation.evaluate_sensors import CASES
 from simulation.monte_carlo import Trial, plan
 from simulation.onboard_renderer import OnboardRunwayRenderer
 from simulation.recovery import Mission, RecoveryConfig, fly_circuit
-from simulation.sensors import SensorSuite
+from simulation.sensors import SensorConfig, SensorSuite
 from simulation.surface_scene import CONTROLS, SurfaceRenderer
 
 
@@ -32,13 +32,13 @@ def extend(trial: Trial) -> Trial:
 
 
 def run_case(job: tuple[Trial, Path, bool], *, lateral: LateralPrediction | None = None,
-             gps_noise_scale: float = 1.0) -> list[dict]:
+             gps_noise_scale: float = 1.0, sensor_config: SensorConfig | None = None) -> list[dict]:
     """Reuse one scene, GPS stream and absolute clock through recovery."""
     cv2.setNumThreads(1)
     trial, folder, guarded = job
     renderer = SurfaceRenderer(trial.scene)
     pipeline = HybridPerception(renderer.camera.K, PerceptionConfig(use_surroundings=True))
-    sensor = CASES[trial.sensor_case]
+    sensor = sensor_config if sensor_config is not None else CASES[trial.sensor_case]
     sensors = SensorSuite(replace(sensor, seed=trial.sensor_seed,
                                   position_std_m=sensor.position_std_m * gps_noise_scale,
                                   velocity_std_mps=sensor.velocity_std_mps * gps_noise_scale))

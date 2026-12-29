@@ -1,6 +1,6 @@
 # PROJECT_CONTEXT — Vision-Based Autonomous Landing System for Fixed-Wing UAVs
 
-**Handover checkpoint:** Module 12.4 pushed at cd3fe41. Module 12.5A-L evaluated locally, pending review. Original segmentation and fixed-gain estimator remain defaults. Experimental arrival check and lateral feedback are opt-in. See §§23-25.
+**Handover checkpoint:** Module 12.5A-L pushed at 84db194. Module 12.6A-G evaluated locally. No verified go-around envelope. Original segmentation and fixed-gain estimator remain defaults. See §§23-27.
 
 ## 0. Instructions for the receiving ChatGPT conversation
 
@@ -255,6 +255,7 @@ Record top-down and side-view trajectories, true and estimated navigation states
 | 12.3 | Uncertainty-aware estimation and robust loss/reacquisition | A–I evaluated, see §§19–21 |
 | 12.4 | Different runway/surface types and environmental conditions | Pushed at cd3fe41, see §22 |
 | 12.5 | Monte Carlo and robustness evaluation | Simulation and tracking experiments evaluated, see §§23-25. Operating envelope unresolved |
+| 12.6 | Approach safety and recovery validation | A-G simulation experiments complete. Timing requirement unmet. See §§26-27 |
 | 13.1 | Actual recorded aircraft landing videos | Planned; first real-flight-data validation |
 | 13.2 | Detector improvements based on real data | Planned |
 | 13.3 | Camera calibration and mount characterization | Planned |
@@ -452,3 +453,29 @@ Measured results. Run python -m simulation.evaluate_tracking with --seed 128 --b
 245 attempts across 70 paired scenario/profile combinations including 78 control attempts with no metric poses or approach commands. Lower paired RMS on all 50 target comparisons. No observed out-of-limit approach crossings. Repeated profiles are correlated. All 396 tests passed in 48.96 s. The 19/20 result is development replay, not independent evidence of a 95 percent success rate.
 
 Outstanding risk. Four first-attempt corridor warnings in seed 128 at 25.6-29.3 m. Some other warnings remained very late. Seed 128 trial 0009 retry bank estimate 5.26 deg, projected 5.05 deg, true 4.50 deg at abort. Recovery began 1.56 m before threshold, continued descending for 0.45 s and reached 2.24 m altitude 4.77 m beyond threshold. Candidate lowest point after crossing in 2/8, 4/7, 4/10 and 1/16 simulated go-arounds respectively. No validated go-around envelope. Next after review investigate late attitude triggers and required climb margin with realistic response delays, then expand independent varying wind tests. Keep Module 13.1 pending. No deployment.
+
+## 26. Module 12.6A - Offline abort timing and sensor audit
+
+Run python -m simulation.audit_recovery with the four §25 results/tracking folders present. The script joins explicit GO_AROUND decisions to the corresponding telemetry tick and CLIMB leg by campaign, policy, trial, attempt and time. Navigation losses and negative controls are separate. Results in ignored results/recovery_audit/events.csv and summary.csv. No controller changes. tests/test_recovery_audit.py passed 10 tests and the full tests directory passed 406 in 25.42 s.
+
+Time margin equals interpolated threshold crossing time minus sampled minimum-height time. Assuming a single descent-to-climb minimum, use adjacent 50 ms ticks to bracket it. Classify overlapping order as unresolved. Among 73 guarded aborts the minimum occurred before crossing in 56, after in 2 and unresolved in 15. Among 41 feedback aborts it was before in 27, after in 8 and unresolved in 6. The raw sampled-after counts of 6 and 11 agree with §25. All 18 feedback corridor triggers bottomed before crossing. All four feedback bank triggers bottomed after. Worst margin -0.374 s in 129_2_scatter feedback trial 0009 attempt 1, unstable final track, 1.06 m remaining at decision and minimum height 2.20 m at 5.27 m past threshold. Outcomes are conditional on abort and profiles share inputs. No physical clearance guarantee, operational decision height or policy ranking follows from this audit.
+
+Next 12.6B should investigate sensitivity to simulated climb response and delays before relying on these margins. Keep the original traces and distinguish missing-navigation terminations from explicit go-arounds. Continue prioritizing continuously available GPS with measurement imperfections.
+
+## 27. Module 12.6B-G - Recovery response sensitivity and independent evaluation
+
+Completed the simulated study locally. The §26 next step has been performed. No flight control, guidance defaults, acceptance limits or hardware assumptions changed. Experimental parameter values are sensitivity probes, not measured SkyHauler performance.
+
+B and E. simulation/recovery_response.py replays initial CLIMB commands using FixedWingAircraft, logged abort state, absolute clock and original wind. For gamma_dot=(gamma_cmd-gamma)/tau_gamma, constant positive command and initial negative gamma, descent ends after tau_gamma*log((gamma_cmd-gamma_initial)/gamma_cmd). Replays instead integrate changing commands with RK4. Compare 0.8 s response, 1.2 s response, 100 and 250 ms command delays at 0.8 s, and 250 ms at 1.2 s. Delay holds the last approach command before playing the recorded recovery sequence. Only the response from abort until crossing and a bracketed minimum is studied. Reference distance, altitude and timing checked to 1e-6 in SI units. Counterfactuals keep recorded commands fixed, so later control adaptation is outside their scope.
+
+C. Offline bank observer uses the previous commanded bank, first-order roll response and a 20 percent correction toward the measured coordinated-turn bank on each tick. Uses no truth for estimation. Raw vs observer bank RMSE at historical aborts 0.700 vs 0.228 deg, at fresh aborts 0.930 vs 0.463 deg. Observer uses the simulator's own roll constant. It has not been used for decisions or verified on real aircraft.
+
+D. Screen explicit aborts by requiring the adjacent-tick bracket around the minimum to end before threshold crossing in all five variants. Unresolved cases do not pass. This is a relative timing diagnostic, not a physical clearance criterion. A positive height in this model does not demonstrate obstacle clearance, available thrust, stall margin or actual recovery capability.
+
+F. simulation/validate_recovery.py uses optional sensor_config in simulation/robustness.py. Seed 1260, five moderate and five full-amplitude target draws plus four controls. Reuse each draw for reference, +100 ms attitude delay, +100 ms camera delivery delay as processing proxy and both. Existing stream warm start retained. Continuous noisy GPS. 56 missions, 93 attempts. Accepted first attempts 4/4/3/4 of ten respectively, all four groups 8/10 accepted with one permitted retry. No false control locks or out-of-limit target crossings. Same two target trials 0000 and 0011 ended after a second circuit in all four profiles. Ten target draws cannot quantify operational reliability.
+
+G. simulation/recovery_report.py reports events, responses, bank, timing, plots and new mission scores under ignored results/recovery_validation. Historical 114 go-arounds x five responses, 69 passed all five. At reference 83 before, 21 unresolved, 10 after. At slower response plus 250 ms 69 before, 3 unresolved, 42 after. Fresh 33 go-arounds x five responses, 16 passed all five. At reference 20 before, 5 unresolved, 8 after. At slow plus delay 16 before, 0 unresolved, 17 after. All 11 corridor and 5 track aborts in fresh set passed, none of the 8 bank or 9 heading aborts did. No ground contact during the replay windows. Repeated conditions and retries are correlated.
+
+Reproduce with python -m simulation.audit_recovery and python -m simulation.recovery_report using §25 inputs. Then python -m simulation.validate_recovery --seed 1260 --workers 7 and python -m simulation.recovery_report --seed 1260. tests/test_recovery_audit.py and tests/test_recovery_response.py passed 24 tests. python -m pytest -q tests passed 420 in 20.99 s.
+
+Next after review is Module 13.1 read-only recorded landing video intake and validation. Keep the late attitude triggers open for higher-fidelity dynamics, independent response measurements and later SITL evaluation. No automatic promotion of the observer or a flight decision height.
