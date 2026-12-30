@@ -2,7 +2,7 @@
 
 This project studies whether an onboard camera can provide reliable runway-relative measurements during a fixed-wing approach. It combines a closed-loop simulator with offline evaluation on recorded aircraft footage.
 
-**Current checkpoint — Module 13.2 Phase A (A–H).** The new surface detector matched 29 of 41 draft boundary pairs on the development clips, up from 8. A later recording exposed a high-scoring false detection on the aircraft nose. The detector runs offline. The recovery timing requirement remains unmet and no safe go-around envelope has been established.
+**Current checkpoint — Module 13.2L.** [Dataset partitions](ml/README.md#132l-dataset-partitions) separate synthetic training, validation and testing by approach family. Real evaluation requires new independent footage. [Sequence generation and audit](real_video/README.md#132k2-through-k10) covers eight procedural layouts, 128 simulated approaches and a comparison with real footage. The [synthetic pilot](real_video/README.md#132k1-synthetic-pilot) creates labelled camera views independently of road review. [Road corridor review](real_video/README.md#132j10-road-review) supports editable suggestions and manual labels. [Dataset intake and review](real_video/README.md#132j-dataset-intake-and-review) covers six external datasets, loose images and ten videos. The [mask editor](real_video/README.md#132i--segmentation-masks) supports still images and videos. Designated straight road segments can be targets. Road masks require segment-level review. Training on real footage is pending. The classical detector runs offline and still confuses some aircraft structures with runway edges. The recovery timing requirement remains unmet and no safe go-around envelope has been established.
 
 [Run the tests](#setup-and-tests) · [Simulate an approach](#closed-loop-simulation) · [Evaluate footage](#recorded-video-workflow) · [Detailed video guide](real_video/README.md) · [Engineering history](PROJECT_CONTEXT.md)
 
@@ -161,7 +161,15 @@ The unchanged algorithms processed four additional clips at 1280 × 720 and 24 F
 
 The current method assumes a visible contrast with surrounding vegetation and moderate bank. A synthetic road also passed the detector. Grass strips, indistinguishable surfaces, camera occlusion and highly asymmetric views need independent evaluation.
 
-Phase B is planned. Start with a segmentation label format, verified negative examples and flight-level splits. Preserve licensed source material and separate unseen sites. See [the collection guide](real_video/README.md#phase-b-collection-guide). No machine learning model has been trained.
+Phase B began with a separate local environment, `uav-landing-ml`. The [benchmark](ml/README.md) tests optimizer steps with generated tensors. No runway model or trained checkpoint was produced. Use the original `uav-landing` environment for pixel labeling.
+
+```powershell
+conda activate uav-landing
+python -m real_video.annotate_masks data/real/images
+python -m pytest -q tests/test_segmentation.py
+```
+
+Draw the whole track, including lane paint. Mark unrelated pavement and aircraft separately. Unpainted areas start ignored. Save drafts with S and explicitly review with B. The [editor guide](real_video/README.md#132i--segmentation-masks) covers video navigation, visibility and export. Imported labels still need review, verified negatives and independent partitions. See [the collection guide](real_video/README.md#phase-b-collection-guide).
 
 ## Validation and deployment boundaries
 

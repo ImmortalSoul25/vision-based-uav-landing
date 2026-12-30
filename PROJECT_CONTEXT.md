@@ -1,6 +1,6 @@
 # PROJECT_CONTEXT — Vision-Based Autonomous Landing System for Fixed-Wing UAVs
 
-**Handover checkpoint:** Module 12.6 pushed at 4c6f8fe. Module 13.1A-I committed at aad5e5c. Module 13.2A-H evaluated offline on the original and follow-up recordings. Review the surface detector and draft labels before Phase B. No verified go-around envelope. See §§27-32.
+**Handover checkpoint:** Through 13.2A-H pushed at 2fff85c. Modules 13.2I.0 through 13.2L implemented locally, pending review. See sections 35-40 before using any data. No verified go-around envelope. See §§27-35.
 
 ## 0. Instructions for the receiving ChatGPT conversation
 
@@ -257,7 +257,7 @@ Record top-down and side-view trajectories, true and estimated navigation states
 | 12.5 | Monte Carlo and robustness evaluation | Simulation and tracking experiments evaluated, see §§23-25. Operating envelope unresolved |
 | 12.6 | Approach safety and recovery validation | A-G simulation experiments complete. Timing requirement unmet. See §§26-27 |
 | 13.1 | Actual recorded aircraft landing videos | A-I implemented, draft evaluation pending human review. See §§28-30 |
-| 13.2 | Detector improvements based on real data | A-H offline experiment implemented. Phase B pending review. See §31 |
+| 13.2 | Detector improvements based on real data | A-H classical experiment, I.0 compute benchmark and I mask editor and J dataset intake implemented. See §§31-35 |
 | 13.3 | Camera calibration and mount characterization | Planned |
 | 13.4 | Raspberry Pi performance benchmarking | Planned |
 | 13.5 | ArduPilot Plane SITL and telemetry/interface investigation | Planned |
@@ -524,3 +524,79 @@ Four additional clips were processed separately with unchanged detectors. The lo
 Review difficult_goaround_01 frames 260, 269, 280 and 286 for high-scoring aircraft-structure confusion even after bottom-region filtering. On goaround_02 only 40/360 frames produced Phase A geometry. Keep visibility loss separate from inappropriate rejection. No operational change or Phase B training.
 
 Before rerunning the original local registered batch, reconcile the renamed athletictrack_01 and athletictrack_02 MP4 paths with the existing atheletictrack_01 and atheletictrack_02 registry IDs. File hashes matched at follow-up. Preserve existing IDs and annotation links. The follow-up test bypassed registration. The isolated 13.1 index passed 457 tests. The 13.2 working tree passed 472 tests.
+
+## 33. Module 13.2I.0 - Local training hardware and environment
+
+Budget is zero. No paid computing. Keep all work local. Free Colab or Kaggle may be considered later with user approval. The user excluded grass runway targets for now. Grass still occurs as background. Prioritize whole tracks and unmarked paved strips. Local intake gallery and draft shortlist live under results/real_video/intake_review. The 82 track training candidates need verification, including recording groups. Airport 02 colour key and permissions remain unresolved. The unchanged surface detector returned geometry on 1248/1248 frames of road_01, previously treated as negative but now pending segment review. Do not use detector acceptance as a target label.
+
+Separate Conda environment uav-landing-ml, Python 3.11.18, torch 2.16.0+xpu, torchvision 0.29.2+xpu, psutil 7.2.2 and pytest 9.2.0. Original environment unchanged. See ml/README.md, ml/requirements.txt, ml/benchmark.py and ml/test_benchmark.py. README.md updated. Intel Core Ultra 7 155H, 16 cores, 22 threads, 31.43 GiB usable RAM, Intel Arc integrated graphics driver 32.0.101.8974. Gradient probe and real optimizer updates succeeded on both CPU and XPU. pip check clean. Eight ML tests and 472 simulation/project tests passed with exit 0 on confirmation. An earlier restricted regression run exited abnormally after reporting all passes.
+
+Results under results/ml/{cpu,xpu,xpu_long}. Thirty-two cases. FP32 LR-ASPP MobileNetV3-Large with two classes, AdamW and synthetic inputs. No weights downloaded, exported or trained on project footage. Full 320x320 batch four short run measured 6.24 images/s CPU (six threads) vs 39.20 XPU. Longer 50-step XPU results favor batch eight at 320x320 (45.57 images/s, 960 MiB peak tensors) and batch four at 512x288 (32.55 images/s, 706 MiB). No disk, augmentation, transfer, validation, sustained-temperature or accuracy benchmark. No evidence about Raspberry Pi inference. After review proceed to 13.2I mask format and annotation tools. Keep training and evaluation groups independent.
+
+## 34. Module 13.2I - Segmentation annotation and export
+
+real_video/segmentation.py stores source-bound versioned JSON in the ignored data/real/annotations/segmentation_v1 directory. Full SHA-256 and frame metadata are verified. Short directory names avoid Windows path overflow found during testing. real_video/annotate_masks.py edits stills, folders of stills and individual videos with zoom/pan, draggable vertices, history, prior-frame copying and explicit status. real_video/annotations.py shares 13.1 polygon validation. Pillow>=11.3 is now explicit in requirements.txt for content-based still decoding including AVIF. See README.md and real_video/README.md for commands. Existing 13.1 annotations, registry and original media were left untouched.
+
+Masks use original oriented image coordinates with 0 background, 1 intended whole track or runway including paint, 2 other pavement, 3 aircraft and 255 ignore. Unknown is the default fill. Explicit ignore overrides aircraft, aircraft overrides target and target overrides other pavement. Binary masks preserve ignored pixels. Use ignore_index=255. Only reviewed labels export by default. No training, dataset splitting or class mapping for airport_runways_02.
+
+All ten loose images opened. Three visual_draft examples are stored locally for review: athletic_track_1.png, difficult_02.mp4 frame 119 and road_01.mp4 frame zero. Results in results/ml/masks_demo/checked_track, checked_runway and checked_road. The six native mask files matched earlier rasters exactly after short path changes. Road binary has only 0 and 255. Reviewed-only exports excluded all three. No human verification yet. OpenCV renderer inspected and UI events tested by script, pending hands-on desktop review. tests/test_segmentation.py added 16 cases. 31 focused and 488 full tests passed, exit 0. Five pre-existing tracked runway JPG deletions reflect moves to ignored images and are unrelated. Do not stage them accidentally.
+
+Next after user review: 13.2J dataset registration, inspection and conversion. Keep source licensing, target definitions and flight/sequence groups explicit. Confirm airport_runways_02 mask meanings and permission before using it. Preserve the zero-cost local workflow.
+
+
+## 35. Module 13.2J.1 through J.9 - Offline dataset preparation
+
+Implemented real_video/prepare_dataset.py (registry, conversion orchestration and frame selection), import_masks.py (COCO, PNG, track and road policy, visibility), dataset_review.py and dataset_review.html (grouping and offline review), verify_dataset.py (readback) and tests/test_prepare_dataset.py. See real_video/README.md for PowerShell commands, thresholds and output semantics. Two previously renamed track paths repaired locally after full hash matching, keeping the original IDs. No raw media or source annotation edits.
+
+Measured in results/ml/intake_j_final with the prior intake_review shortlist. 5,476 rows including four missing roads_01 images, 5,472 previews, 3,725 imported masks and three user-review drafts. Independent readback verified 3,728 multiclass/binary pairs and 130 extracted frames from 4,280 frames across ten videos. 17 module tests passed within 505 passing tests in uav-landing. The benchmark module skips there without torch. All eight benchmark tests passed separately in uav-landing-ml.
+
+- airport_runways_01 imported 231 including 16 multiple-instance scenes and 91 below 5 percent coverage. Keep airport_runways_02 (1,600 pairs) quarantined until a verified RGB legend and permission are supplied.
+- athletic_tracks_01 imported 251 whole ground surfaces, four lacked ground. The 100 straight shortlist entries still require review. Do not train from individual lane boundaries.
+- roads_01 imported 477, three empty, four missing. roads_02 imported 2,766 including four with negligible secondary fragments. This first snapshot incorrectly treated all annotated roads as negatives. Superseded below. 51 road shortlist entries. Outside COCO polygons remains ignored. Review intersections, vehicles, occlusions, road aliases and other negative examples.
+- 144 unlabeled rows including 128 video frames and nine loose stills. 1,413 provisional groups, 17 crossing split labels (215 rows), 114 exact-copy flags and ten similarity candidates including seven across split labels. Inspect runway_05.jpg against airport_runways_01 validation runway16 and repeated coast scenes in roads_01. Confirm actual site and flight identity. Grouping is conservative and cannot guarantee independence.
+
+All training_ready flags false. No training or final partitioning. Next review overlays, group links, source permissions and label policy with user. After approval proceed to 13.2K synthetic generation. Independent dataset partitions remain for 13.2L. Preserve the offline validation sequence.
+
+## 36. Module 13.2J correction - designated road segments and airport_runways_03
+
+Supersedes section 35. Use results/ml/intake_j_roads and retire intake_j_final from training consideration. Straight campus roads can represent intended strips. Never infer clearance, authorization or operational suitability from visual straightness. In prepare_dataset.py, unreviewed road polygons only supply orange previews and geometry. Use annotate_masks.py on original files, mark intended segment 1, confirmed side streets or excluded bends 2, uncertainties 255. Only reviewed masks are exported. Reassess road_01 by segment. Three empty road annotations and four missing images. Of 3,243 road polygon sets, 666 straight candidates, 2,554 complex and 23 insufficient. The visual shortlist contains 37 straight and 14 complex. No reviewed road masks yet.
+
+import_masks.py extracts Runway polygons for airport_runways_03, skips marking labels and ignores aircraft rectangles. 1,151 records, 955 masks (798 train, 72 valid, 85 test), 196 unlabeled, 50 multi-instance flags, 520 split overlap flags. Source README declares CC BY 4.0 but examples include visible stock watermarks. Check provenance and suitability before training. Airport 02 remains quarantined. Rebuilt six-source snapshot plus local media verified 1,440 mask pairs, 130 extracted frames and 6,623 previews across 6,627 records. 21 module tests and 509 main tests passed. Review road shortlist and airport duplicates before moving on. No training or flight changes.
+
+
+## 37. Module 13.2J.10 - Road corridor review
+
+real_video/road_review.py and tests/test_road_review.py added. See real_video/README.md for commands and limits. The results/ml/road_review queue uses intake_j_roads. Contiguous single-span edge fits with inward containment checks produced 888 suggestions (836 unique hashes), 86 fit and 802 partial, 2355 manual, 3243 previews checked. 39 suggestions among the first 51 shortlist entries. All 888 loaded and rasterized in memory. 461 span under 20% of frame height. Orange source, green suggestion, red possible geometry changes. P loads, B reviews, N rejects suggestion only. No real labels saved. No measured accuracy, obstacle clearance or flight suitability. Only renderer and programmatic interactions tested, no live GUI session.
+8 module tests passed. All 517 passed with clean exits in two batches (254 and 263). Single pytest process reported 517 passed then Windows exit -1073741816, also seen with 509 excluding new tests. Cause unresolved. Next review shortlist and rebuild snapshot before training. Await approval for 13.2K.
+
+
+## 38. 13.2K.1 - Synthetic pilot implemented locally
+
+User cannot review thousands of real images. No bulk review prerequisite. Keep unreviewed roads excluded. real_video/annotate_masks.py now accepts Ctrl-click to insert vertices into existing polygons including road proposals. tests/test_road_review.py confirms six vertices survive review and reopening.
+
+simulation/synthetic_dataset.py uses the existing pinhole camera and CameraPose, inverse ray intersections with flat ground, pixel-wise scene functions and separate appearance perturbations. See real_video/README.md for commands and conventions. tests/test_synthetic_dataset.py checks forward projection agreement, junction semantics, track paint, appearance independence, invalid inputs, grouping and corruption. Local results/ml/k1 seed 132, 24 scene families x four views, 640x360, horizontal FOV 70 degrees. Verified 96 image/class/binary triplets and previews. 80 positive masks including 38 touching a frame boundary. 16 curved negatives, 16 junctions with ignored overlap. 14 focused tests passed. 523 main tests passed in two batches (254+269) with clean exits using short TEMP and TMP under results. Default sandbox temporary paths failed two existing road saves. Single process with short paths reported 523 passed then exit -1073741816 as in J.10.
+
+This is a procedural geometry pilot only. No training or partitioning. Next K step after review is to improve visual diversity and occlusion modelling, compare against representative real approach views and check for synthetic shortcuts before scaling. Do not infer aircraft performance from this batch.
+
+
+## 39. Module 13.2K.2–K.10 implemented locally, awaiting review
+
+See real_video/README.md for PowerShell commands and stage details. simulation/synthetic_world.py adds textured surfaces, irregular shoulders, branches, taxiways, occluding boxes and trees, atmospheric effects and shared lens maps. simulation/synthetic_sequences.py samples existing fixed-wing RK4 dynamics and variable wind with camera jitter. Three hard-negative layouts. simulation/synthetic_audit.py compares real and synthetic appearances, exports CSV, JSON, contact sheet and decoded preview. tests/test_synthetic_sequences.py adds 14 tests. No manual road review required to run generation.
+
+Measured results/ml/k10 seed 13210 at 384x216, horizontal FOV 70 degrees, 4 workers. Verified 2048 unique images, multiclass/binary pairs and previews. 128 six-second scene families each with 16 samples (0.4 s interval). Eight layouts x 256 images and four weather states x 512. 1280 positives, 768 designated negatives. 428 tiny, 485 small, 346 medium and 21 large. 180 border-touching targets. Projected objects covered target pixels before distortion in 453 frames across 33 sequences. No fully ignored mask. Median positive target coverage rose from 0.494% to 10.934% between first and last views. First sequence of each layout in approaches.avi. The earlier K.2 trial exposed a depth error in haze on objects, corrected before final generation.
+
+Frame-weighted median brightness / contrast / saturation / edge percent at 320x180 were 139.399 / 43.154 / 89.191 / 10.137. Compare K.1 at 132.925 / 38.296 / 83.187 / 1.214 and 130 real samples from ten clips at 129.738 / 55.035 / 72.425 / 8.676. Same real sample used for development comparisons, unsuitable for independent testing. More saturated and lower contrast than real. Scene content, resolution and class mix differ. Track rubber occurs only on positive tracks and may encourage colour shortcuts. Distant target bias, static stylized objects, approximate occlusion, flat terrain, image-space motion blur, synthetic pose and optics remain limitations. No calibrated or flight performance claims.
+
+After user review the next module is 13.2L. Plan independent site/flight/augmentation-family partitions. Keep all frames and reruns of an approach together. Reserve genuine unseen real footage. Keep uncertain road labels excluded and resolve external image rights and provenance. No model training or partitions yet.
+Verification after the preview change: 14 focused tests passed, 537 main tests passed in two clean batches (275 and 262), plus 8 benchmark tests in uav-landing-ml. The earlier single-process shutdown issue was not retested. Full batch audit and preview decode succeeded.
+
+
+## 40. Module 13.2L - Frozen synthetic benchmark and real intake audit
+
+ml/partitions.py and tests/test_partitions.py added. See ml/README.md for the policy, manifest contract and PowerShell commands. Use only results/ml/l_final (seed 13212), with image and mask paths relative to results/ml/k10. Supersedes preliminary l1 and l_release. Sources unmodified. Sample hashes, sequence and known group links, renderer seeds, optional site and flight links checked. Whole-approach 75/12.5/12.5 stratification and within-cell metadata balancing, no model scores. Initial split skewed validation material counts (160 asphalt vs 64 concrete). Final validation and test each have 112/112/32 asphalt/concrete/rubber. No real-world test set claimed.
+
+Final verified synthetic release of 2048 records. Train 96 approaches/1536 frames (960 positive, 576 negative), validation 16/256 (160/96), test 16/256 (160/96). Known-pixel target proportions 3.0411%, 2.6989%, 3.2811%. Large targets 17/1/3. Each evaluation set covers every layout and weather separately but only half the combinations. Use ignore index 255. Report IoU, precision/recall, negative-frame false positives and visibility bins in future experiments. A high background accuracy alone is misleading.
+
+J intake 6627 records remain excluded from this complete-mask baseline. 90 airport groups link 01 and 03, including one linked to a loose still. Rights and independent site provenance unresolved. Unreviewed roads, drafts, uncertain geometry and incomplete labels remain out. priority.jpg selects three airport and 17 track candidates from 109 positive-only records. No requirement to review the entire dataset. Ten local clips are development material. Obtain genuinely independent site/flight-labelled recordings before claiming real generalization.
+
+11 focused tests passed, 548 main tests in four groups of 169, 151, 160, 68 with exit 0. Eight isolated ML benchmark tests passed. The earlier two-batch Windows shutdown issue recurred before the clean smaller batches. Independent --verify succeeded. No training, commit or push. Next after user review is the first offline binary segmentation baseline using the frozen train and validation manifests. Keep test out of model selection.
