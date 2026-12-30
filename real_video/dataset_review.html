@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>13.2J | Surface annotation review</title>
+<style>
+body{font:16px/1.5 system-ui;background:#f2f6f5;color:#183134;margin:3%}header{background:#f2f6f5;position:sticky;top:0;padding:10px 0;border-bottom:2px solid #26726b}
+select,input,button{font:inherit;padding:6px;margin:3px;border:1px solid #a6bdbd;border-radius:5px;background:white}
+button,a{color:#00675c;cursor:pointer}button:disabled{color:#899}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,455px),1fr));gap:16px;margin-top:16px}
+article{background:white;padding:12px;overflow-wrap:anywhere;border-radius:8px}img{width:100%;display:block;margin:8px auto}
+small{display:block;color:#516563}p{max-width:100ch}strong{color:#9b3b15}
+</style>
+<h1>Surface annotation review</h1>
+<p>13.2J &middot; Original at left, overlay at right. Green = target, orange = other pavement, blue = aircraft, purple = ignore. Unlabeled previews repeat the source. <strong>Quarantined PNGs show raw colours only.</strong> Red coverage is a palette statistic. No records have been released for training.</p>
+<a href="registry.json">Registry</a> &middot; <a href="inventory.csv">Inventory</a> &middot; <a href="issues.csv">Issues</a> &middot; <a href="similar.csv">Similar pairs</a>
+<header><div id="menus"></div><input id="query" placeholder="Filename or #ID"><input id="group" placeholder="Group number" size="12"><button id="prev">Previous</button><button id="next">Next</button> <b id="count"></b></header>
+<main id="cards"></main>
+<script>
+const rows=__ROWS__;
+const get=x=>document.getElementById(x);
+let page=0;
+const fields=['dataset','split','status','flags','selection','scale','edge_shape'];
+for(const k of fields){
+ const s=document.createElement('select');s.id=k;s.add(new Option('All '+k,''));
+ for(const v of [...new Set(rows.flatMap(r=>r[k]||[]))].sort())s.add(new Option(v,v));
+ get('menus').append(s);
+}
+function draw(){
+ const q=get('query').value.toLowerCase(),g=get('group').value;
+ const data=rows.filter(r=>(!g||String(r.group)===g)&&(!q||r.source.toLowerCase().includes(q)||'#'+r.id===q)&&
+ fields.every(k=>!get(k).value||(k==='flags'?r.flags.includes(get(k).value):r[k]===get(k).value)));
+ const start=page*24;get('prev').disabled=!page;get('next').disabled=start+24>=data.length;
+ get('count').textContent=data.length?(start+1)+'–'+Math.min(start+24,data.length)+' of '+data.length:'No matches';
+ const main=get('cards');main.replaceChildren();
+ for(const r of data.slice(start,start+24)){
+  const card=document.createElement('article');main.append(card);
+  function add(tag,t){const el=document.createElement(tag);el.textContent=t;card.append(el);return el}
+  add('b','#'+r.id+' · '+r.dataset+' · '+r.status);
+  add('small',[r.split,'group '+r.group,r.selection,r.edge_shape,r.frame!=null?'frame '+r.frame:'',
+  r.target_pct!=null?'target '+r.target_pct+'%':r.red_pct!=null?'raw red '+r.red_pct+'%':''].filter(Boolean).join(' / '));
+  if(r.preview){const img=add('img','');img.loading='lazy';img.src=r.preview;img.alt=r.source}
+  add('strong',r.flags.join(' · '));add('small',r.error||r.source);
+ }
+}
+for(const id of [...fields,'query','group'])get(id).oninput=()=>{page=0;draw()};
+for(const id of ['next','prev'])get(id).onclick=()=>{page+=id==='next'?1:-1;draw();scrollTo(0,0)};
+draw();
+</script></html>

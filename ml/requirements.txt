@@ -1,0 +1,3 @@
+# Install torch and torchvision from the matching hardware index first.
+psutil==7.2.2
+pytest==9.2.0

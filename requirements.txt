@@ -3,3 +3,4 @@ opencv-python
 scipy
 matplotlib
 pytest
+Pillow>=11.3

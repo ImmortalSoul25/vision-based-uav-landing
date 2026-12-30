@@ -61,7 +61,11 @@ def validate(label: dict, video: dict) -> None:
             raise ValueError("Edges require two or more points")
     if len(label["threshold"]) not in (0, 2) or len(label["corners"]) > 4:
         raise ValueError("Use two threshold endpoints and at most four corners")
-    poly = label["polygon"]
+    validate_polygon(label["polygon"])
+
+
+def validate_polygon(poly: list) -> None:
+    """Check polygon shape after validating individual vertices. Empty means missing."""
     if poly:
         edges = list(zip(poly, poly[1:] + poly[:1]))
         if len(poly) < 3 or not sum(a[0]*b[1]-a[1]*b[0] for a, b in edges):
