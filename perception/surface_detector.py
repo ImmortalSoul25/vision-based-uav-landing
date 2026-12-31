@@ -57,21 +57,21 @@ def regions(signal: np.ndarray, threshold: float) -> np.ndarray:
     return mask
 
 
-def candidates(mask: np.ndarray, signal: np.ndarray) -> list[dict]:
+def candidates(mask: np.ndarray, signal: np.ndarray, *, offset=False, small=False) -> list[dict]:
     """Fit x=a*y+b to paired exterior transitions. Only use rows with two visible verges."""
     h, w = mask.shape
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
     output = []
     for k in np.argsort(-stats[1:, cv2.CC_STAT_AREA])[:6]+1:
         x, y, dx, dy, area = stats[k]
-        if area < w*h*.001 or dx < w*.06 or dy < h*.035:
+        if area < w*h*(.0004 if small else .001) or dx < w*(.025 if small else .06) or dy < h*.035:
             continue
         part = labels[y:y+dy, x:x+dx] == k
         left = x+part.argmax(axis=1)
         right = x+dx-1-part[:, ::-1].argmax(axis=1)
         rows = np.arange(y, y+dy)
         pad = max(3, w//100)
-        ok = ((left >= pad) & (right < w-pad) & (right-left > w*.035)
+        ok = ((left >= pad) & (right < w-pad) & (right-left > w*(.012 if small else .035))
               & (part.sum(axis=1) > .82*(right-left)))
         points = np.column_stack((left, right))[ok]
         rows = rows[ok]
@@ -91,11 +91,11 @@ def candidates(mask: np.ndarray, signal: np.ndarray) -> list[dict]:
         fit = np.linalg.lstsq(design, points, rcond=None)[0]
         ends = (design@fit)[[0, -1]]
         widths = ends[:, 1]-ends[:, 0]
-        if fit[0, 0] > 0 or fit[0, 1] < 0:
+        if not offset and (fit[0, 0] > 0 or fit[0, 1] < 0):
             continue
         span = rows[-1]-rows[0]+1
-        if (span < .035*h or widths[0] < 0 or widths[1] < .07*w
-                or widths[1]-widths[0] < .03*w or len(rows)/span < .65):
+        if (span < .035*h or widths[0] < 0 or widths[1] < (.028 if small else .07)*w
+                or widths[1]-widths[0] < (.012 if small else .03)*w or len(rows)/span < .65):
             continue
         l, r = points.T
         contrast = min(np.median(signal[rows, l-pad]-signal[rows, l+pad]),

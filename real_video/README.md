@@ -291,3 +291,69 @@ Use --groups 8 --frames 8 for a smoke run. Use multiples of 32 groups for even l
 - K.8. Curve-only, parking and fork layouts are designated negatives. Their pavement is 2 even when parts look straight. Real site designation may be ambiguous without context. No universal definition of landability follows from these examples.
 - K.9 in simulation/synthetic_audit.py. All compared images are resized to 320 by 180. appearance.csv contains grayscale mean and population standard deviation, mean HSV saturation on a 0–255 scale and percent of pixels selected by Canny thresholds 60/140. audit.json reports frame-weighted percentiles 10, 50 and 90. Related frames are not independent observations. These are descriptive appearance comparisons only.
 - K.10. generate() uses deterministic per-family seeds and checks available space. verify_sequences() reopens the images and masks, validates hashes, binary labels, timing, negative classes and sequence membership. A successful audit also decodes the complete preview. Samples remain unsplit and training_ready false. The frames directory is empty because synthetic source images are stored under images, while frames is reserved for extracted real video.
+
+## 13.2R classical boundary recovery
+
+Offline development experiment. No changes to the operational detector defaults, estimator, simulator, guidance or hardware. R uses the original native recordings, the verified N per-frame classical logs, N source hashes, O references and Q/P comparison cohort. All clip labels are development drafts. A reader needs the ignored results/ml/r_refs/drafts.json and target.json to reproduce the manual work. Preserve these locally. Generated results and sources stay outside Git.
+
+### R.1–2 failure audit
+
+The fixed Q cohort omits atheletictrack_01 frames 34 and 38, where bank and clipping give ambiguous shared reference rows. Scores are at native pixel centres, but the manual strokes have lower source resolution. A few source-pixel changes can affect small targets near the 10% cutoff. Range and attitude telemetry are unavailable. Descriptions below are visual cues, not measured aircraft distances, attitudes or causal diagnoses.
+
+| Clip and frames | Original failure | Visual evidence and result with consensus |
+| --- | --- | --- |
+| atheletictrack_01 24, 48 | temporal jump | Strong bank or lateral displacement, clipped outer boundary and internal lane paint. Both recovered pairs misaligned. |
+| atheletictrack_01 120, 168 | accepted but wrong | Close low view, outer boundaries near horizon and clipped at sides. Right edge errors 12.39% and 10.33%. |
+| difficult_01 0 | accepted but wrong | Tiny distant marked runway, right error 10.83%. |
+| difficult_01 60, 90 | bottom_only | Markings, muted grass contrast and foreground nose. No recovery. |
+| difficult_02 0 | bottom_only | Small, tilted runway. Recovered. |
+| difficult_goaround_01 0 | ambiguous | Crossing pavement and aircraft structures. Recovered. |
+| goaround_01 330, 420, 449 | accepted but wrong | Close, low-detail, clipped pavement. Right errors 11.76%, 13.22%, 11.93%. |
+| goaround_02 0, 89 | bottom_only | Offset runway receding to one side. Recovered at 0, misaligned at 89. |
+
+bottom_only describes the original candidate filter, not the location of the actual target. All six accepted errors were worse on the right. The colour detector targets outer vegetation transitions rather than interior paint. Lane and threshold markings can still fragment a candidate or produce similar transitions. Synthetic tests include painted stripes.
+
+### R.3–5 review workflow
+
+real_video/geometry_review.py prepare verifies N caches, selects nearest unused frames at 20% and 60% of each clip excluding prior edge and O mask references and exports contact sheets plus queue.json. Copy the queue to a separate drafts file for edits. Use the image below each header, x right and y down from zero, 320 by 180. Store increasing [x,y] vertices under left and right over visible portions only. Use partial or full, or leave both strokes empty for uncertain or absent. For tracks include the entire width. For roads use the designated straight corridor and exclude shoulders and drainage. convert validates source, clock, ordering, overlap and crossings. Native x = (x+0.5) W/320 − 0.5, with the analogous y transform. The reference centre is the mean of interpolated left and right x at common rows. It is derived, not an independent pose label. No claim of improved ground truth accuracy without independent review. One frame at high bank was uncertain, goaround_02 frame 215 was provisionally absent, and 18 were labelled with both sides before scoring.
+
+### R.6–8 algorithm
+
+real_video/geometry_recovery.py consumes native images and the original pair. Existing pairs pass through unchanged in expanded and gated. With no pair, reuse perception/surface_detector.py candidates with optional offset and small flags. Both default false. Allow edges sloping in the same direction so long as the corridor still widens. Smaller valid regions need at least 2.8% near width and 1.2% width increase. Require a top row within the first 55% of the image and score ≥0.72. Seven chroma cuts from 0.03 to 0.19 produce proposals ranked by original score plus 0.18 times normalized vertical span.
+
+Expanded returns the highest-ranked proposal. Gated requires two distinct cuts within 12% normalized edge displacement. Reject near ties within 0.035 rank with disjoint support or over 30% disagreement. Reject movement over 35% or absent shared support against the preceding raw candidate within 120 ms. The previous raw observation is used for consistency only and never propagated through missing frames. Spread is median normalized disagreement for supporting cuts, not a probability. Gradient refinement searches up to six columns around each boundary, favoring the expected exterior colour transition. Refit x=a y+b on supported rows without extrapolating. The optional refined arm can alter accepted original pairs.
+
+### R.9–10 results
+
+The development benchmark in results/ml/r_final covers all 4,280 frames. Native detections from N were replayed with additional processing, then rendered at review resolution. Scores count misses in the denominator. Match means each edge's mean absolute horizontal error divided per row by visible reference width is ≤10% over shared rows. Strong adds ≥50% vertical coverage. Centre error is the median across measurable frames of mean absolute midpoint error divided by image width, so the evaluated subsets differ.
+
+| Arm | Q matches | Strong | Outputs on 55 | Median centre error | New matches | Outputs all frames | Toggles |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | 41 | 39 | 47 | 0.629% | 14/18 | 3641 | 131 |
+| Expanded | 44 | 42 | 53 | 0.667% | 14/18 | 3878 | 30 |
+| Gated | 44 | 42 | 53 | 0.667% | 14/18 | 3815 | 124 |
+| Refined | 41 | 39 | 53 | 0.616% | 14/18 | 3815 | 124 |
+
+No pair on the seven provisional absences or final 120 goaround_02 frames for these four arms. The window lacks exhaustive labels. Extra processing with three concurrent replay workers had median 10.79 ms and p95 48.65 ms excluding original detection, decoding and export. These are laptop diagnostics, not end-to-end timing.
+
+All three original gains were at frame zero. Of 639 missing frames, 402 had no proposal, 17 single-cut, 14 ambiguous, 32 motion rejected and 174 gated recoveries. The latter include 119 from goaround_02. For post-hoc inspection, exclude frame zero and previously labelled frames, split remaining gated recovery indices per clip into up to three equal-count ordered blocks and select each block's middle index. Draw strokes using RGB only. real_video/geometry_audit.py reports 8 matches and 4 misalignments on 12 scorable examples, 2 uncertain banked frames. Three errors are goaround_02 frames 26, 79 and 137. Do not pool this selected sample into the fixed score. As an exploratory check on 11 correct and 7 incorrect recoveries across the two scored recovery samples, median threshold spread was 2.46% for matches and 1.45% for errors. Agreement alone is insufficient. Retain the original baseline. Do not promote automatic recovery. Next investigate the offset right edge and alternate markings with independently reviewed labels and independent sites.
+
+### PowerShell reproduction
+
+~~~powershell
+conda activate uav-landing
+$env:OPENCV_FFMPEG_THREADS = '1'
+$env:OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS = '0'
+$run = "results/ml/r_$(Get-Date -Format yyyyMMdd_HHmmss)"
+python -m real_video.geometry_review "$run/queue"
+python -m real_video.geometry_replay "$run/native" --workers 3
+python -m real_video.geometry_report "$run/native" results/ml/r_refs/drafts.json "$run/report"
+python -m real_video.geometry_audit "$run/native" results/ml/r_refs/target.json "$run/report"
+Import-Csv "$run/report/comparison.csv" | Format-Table
+Import-Csv "$run/report/failures.csv" | Format-Table
+Start-Process "$run/report/targeted.jpg"
+Start-Process "$run/report/goaround_02.mp4"
+python -m pytest -q tests/test_geometry_recovery.py tests/test_surface_detector.py
+~~~
+
+Use ml/README.md section N for the full main regression batches and ML suite. R videos show original, gated and refined from left to right. Magenta indicates reference edges and white is the estimated centreline. The expanded arm is in CSV and JSONL. No pixel-level obstacle or clearance claim.
